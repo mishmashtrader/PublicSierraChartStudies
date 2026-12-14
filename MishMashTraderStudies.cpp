@@ -23,7 +23,7 @@ namespace mmt_MGIDaily {
 //
 // Plots:
 //   ONH, ONL       Overnight (Globex open to RTH open) high and low, from the RTH open
-//   PDH, PDL       Prior RTH high and low
+//   PDH, PDL, PDC  Prior RTH high, low and close (last trade before the RTH close)
 //   IBH, IB Mid,   Initial balance and its extensions, once the IB is complete
 //   IBL, IB x%
 //   Open           RTH open
@@ -45,7 +45,7 @@ namespace mmt_MGIDaily {
 
 enum MGISubgraphEnum
 {
-	SG_ONH = 0, SG_ONL, SG_PDH, SG_PDL,
+	SG_ONH = 0, SG_ONL, SG_PDH, SG_PDL, SG_PDC,
 	SG_IBH, SG_IBMID, SG_IBL, SG_IB_EXT_UP, SG_IB_EXT_DN,
 	SG_OPEN, SG_LONDON_OPEN,
 	SG_ORH, SG_ORMID, SG_ORL,
@@ -101,7 +101,7 @@ struct s_MGIPiece
 {
 	s_MGISegment Segment;
 	int StartTime = 0;
-	double Open = 0, High = 0, Low = 0;
+	double Open = 0, High = 0, Low = 0, Close = 0;
 };
 
 // Running values for one trading day. Plain values only, so it can be copied
@@ -112,7 +112,7 @@ struct s_MGIState
 	bool PartialDay = true;
 
 	bool HavePriorDay = false;
-	double PDH = 0, PDL = 0;
+	double PDH = 0, PDL = 0, PDC = 0;
 
 	bool OvernightHasData = false;
 	double ONH = 0, ONL = 0;
@@ -121,7 +121,7 @@ struct s_MGIState
 	double LondonOpen = 0;
 
 	bool RTHStarted = false;
-	double RTHOpen = 0, RTHHigh = 0, RTHLow = 0;
+	double RTHOpen = 0, RTHHigh = 0, RTHLow = 0, RTHClose = 0;
 
 	// Mids and extensions are calculated once, when the range is set.
 	bool ORDone = false;
@@ -191,12 +191,13 @@ bool MGI_SplitBar(SCStudyInterfaceRef sc, const s_MGIConfig& Config, int BarInde
 				Low = RecordLow;
 			}
 
-			r_Pieces.push_back({ Segment, Record.DateTime.GetTimeInSeconds(), Record.GetOpen(), RecordHigh, RecordLow });
+			r_Pieces.push_back({ Segment, Record.DateTime.GetTimeInSeconds(), Record.GetOpen(), RecordHigh, RecordLow, 0 });
 		}
 
 		s_MGIPiece& Piece = r_Pieces.back();
 		Piece.High = max(Piece.High, RecordHigh);
 		Piece.Low = min(Piece.Low, RecordLow);
+		Piece.Close = Record.GetClose();
 		High = max(High, RecordHigh);
 		Low = min(Low, RecordLow);
 	}
@@ -234,12 +235,14 @@ void MGI_ApplyPiece(SCStudyInterfaceRef sc, const s_MGIConfig& Config, const s_M
 			NewDay.HavePriorDay = true;
 			NewDay.PDH = State.RTHHigh;
 			NewDay.PDL = State.RTHLow;
+			NewDay.PDC = State.RTHClose;
 		}
 		else
 		{
 			NewDay.HavePriorDay = State.HavePriorDay;
 			NewDay.PDH = State.PDH;
 			NewDay.PDL = State.PDL;
+			NewDay.PDC = State.PDC;
 		}
 
 		State = NewDay;
@@ -269,6 +272,7 @@ void MGI_ApplyPiece(SCStudyInterfaceRef sc, const s_MGIConfig& Config, const s_M
 
 		State.RTHHigh = max(State.RTHHigh, Piece.High);
 		State.RTHLow = min(State.RTHLow, Piece.Low);
+		State.RTHClose = Piece.Close;
 
 		if (Segment.InOR)
 		{
@@ -309,7 +313,7 @@ void MGI_ApplyBar(SCStudyInterfaceRef sc, const s_MGIConfig& Config, int BarInde
 		&& MGI_GetSegment(Config, sc.BaseDataEndDateTime[BarIndex]) != StartSegment;
 
 	if (!StraddlesCutoff || !MGI_SplitBar(sc, Config, BarIndex, Pieces))
-		Pieces.push_back({ StartSegment, sc.BaseDateTimeIn[BarIndex].GetTimeInSeconds(), sc.Open[BarIndex], sc.High[BarIndex], sc.Low[BarIndex] });
+		Pieces.push_back({ StartSegment, sc.BaseDateTimeIn[BarIndex].GetTimeInSeconds(), sc.Open[BarIndex], sc.High[BarIndex], sc.Low[BarIndex], sc.Close[BarIndex] });
 
 	for (const s_MGIPiece& Piece : Pieces)
 		MGI_ApplyPiece(sc, Config, Piece, State);
@@ -330,6 +334,7 @@ void MGI_ApplyBar(SCStudyInterfaceRef sc, const s_MGIConfig& Config, int BarInde
 	{
 		Set(SG_PDH, State.PDH);
 		Set(SG_PDL, State.PDL);
+		Set(SG_PDC, State.PDC);
 	}
 
 	if (State.LondonStarted)
@@ -391,7 +396,7 @@ SCSFExport scsf_MGIDaily(SCStudyInterfaceRef sc)
 	if (sc.SetDefaults)
 	{
 		sc.GraphName = "Daily MGI";
-		sc.StudyDescription = "Market Generated Information: overnight and prior-day highs and lows, RTH open, London open, opening range and initial balance. Use a 24-hour session chart.";
+		sc.StudyDescription = "Market Generated Information: overnight and prior-day highs and lows, prior-day close, RTH open, London open, opening range and initial balance. Use a 24-hour session chart.";
 
 		sc.AutoLoop = 0;
 		sc.GraphRegion = 0;
@@ -406,6 +411,7 @@ SCSFExport scsf_MGIDaily(SCStudyInterfaceRef sc)
 		MGI_SetSubgraph(sc, SG_ONL, "ONL", LevelColor);
 		MGI_SetSubgraph(sc, SG_PDH, "PDH", LevelColor);
 		MGI_SetSubgraph(sc, SG_PDL, "PDL", LevelColor);
+		MGI_SetSubgraph(sc, SG_PDC, "PDC", LevelColor);
 
 		MGI_SetSubgraph(sc, SG_IBH, "IBH", RGB(128, 255, 128));
 		MGI_SetSubgraph(sc, SG_IBMID, "IB Mid", RGB(255, 255, 255), LINESTYLE_DASH, false);

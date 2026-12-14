@@ -7,7 +7,7 @@ Four free custom studies for Sierra Chart, shared as source code under the MIT l
 | [Risk Entry](#risk-entry) | Risk Entry | Hotkey trade entry sized so a stop beyond the last swing risks a fixed dollar amount, with up to 4 targets at R multiples |
 | [VWAP Extensions](#vwap-extensions) | VWAP Extensions | Carries the previous period's VWAP and bands across the current period, plus the period's open. This is an Add-on to Sierra Chart's built-in Volume Weighted Average Price study |
 | [MTF VWAP Levels](#mtf-vwap-levels) | MTF VWAP Levels | Weekly, Monthly, Quarterly and Yearly VWAP levels on one chart, read from the other charts in the chartbook |
-| [Daily MGI](#daily-mgi) | Daily MGI | The day's market generated levels: overnight high/low, prior day high/low, IB, opening range, open, London open |
+| [Daily MGI](#daily-mgi) | Daily MGI | The day's market generated levels: overnight high/low, prior day high/low/close, IB, opening range, open, London open |
 
 ## Install
 
@@ -73,7 +73,7 @@ Click into the chart, then press the key. Sierra sends key presses only to the c
 | Ctrl+Shift+K | **Add 1**: while in a position entered by this study, add 1 contract at market with its own target 0.5R beyond the first target and its own stop at your working stop's price, paired OCO. |
 | Ctrl+Shift+R | **Default Stop**: send the stop line back to the swing. |
 
-Execute, Execute 0.5X and Add 1 ignore a second press within 1 second, so holding a key down can't send a second order.
+Execute, Execute 0.5X and Add 1 ignore a second press within 1 second, so holding a key down can't send a second order. The hotkeys are off while the study is hidden (Hide Study in its settings). A press then only adds a line to the Message Log.
 
 ### How an entry is built
 
@@ -241,6 +241,7 @@ Plots the day's Market Generated Information levels.
 |---|---|---|
 | ONH, ONL | From the RTH open | High and low from the Globex open to the RTH open |
 | PDH, PDL | All day | Prior day's RTH high and low |
+| PDC | All day | Prior day's close: the last trade before the RTH close (16:00 ET) |
 | IBH, IBL | Once the IB is set | Initial balance high and low |
 | IB Mid | Once the IB is set | Halfway between IBH and IBL |
 | IB 50% upper / lower | Once the IB is set | IBH + 50% of the IB range, and IBL − 50% |
@@ -249,7 +250,7 @@ Plots the day's Market Generated Information levels.
 | OR High, OR Low | Once the OR is set | Opening range high and low |
 | OR Mid | Once the OR is set | Halfway between OR High and OR Low |
 
-The trading day starts at the Globex open, so Sunday evening belongs to Monday, and Monday's PDH and PDL are Friday's RTH.
+The trading day starts at the Globex open, so Sunday evening belongs to Monday, and Monday's PDH, PDL and PDC are Friday's RTH.
 
 Each level is its own subgraph, labelled with its name at the right of the last bar. To hide one, set its Draw Style to Ignore in the study settings. You can change its colour, line style or label there too.
 
