@@ -1,8 +1,8 @@
-// MishMashTrader Studies: Risk Entry, VWAP Extensions, MTF VWAP Levels, Daily MGI, Anchored VbP
+// MishMashTrader Studies: Risk Entry, VWAP Extensions, MTF VWAP Levels, Daily MGI, Anchored VbP, RTH VWAP
 // Copyright (c) 2026 MishMashTrader
 // Licensed under the MIT License. See the LICENSE file or https://opensource.org/licenses/MIT
 //
-// All 5 studies in one file. Copy it into Sierra Chart's ACS_Source folder and
+// All 6 studies in one file. Copy it into Sierra Chart's ACS_Source folder and
 // build it with Analysis >> Build Custom Studies DLL >> Remote Build.
 // Each study is in its own namespace so helper names can't clash.
 
@@ -44,8 +44,9 @@ namespace study_RiskEntry {
 	each paired OCO with its own stop, or all covered by one common stop.
 	Execute 0.5X does the same with the stop twice as far from the entry, so the
 	same risk buys half the size, and the targets are R multiples of that wider stop.
-	Add 1, while in a position, adds 1 contract at market with its own target 0.5R
-	beyond the entry's first target and its own stop at the working stop's price.
+	Add 1, while in a position, buys (sells) 1 contract at market and Sierra Chart
+	adds it to the existing targets and stop (scale in). Reduce 1 takes 1 contract
+	off the target with the most contracts and off the stop, then closes it at market.
 	If no swing qualifies, the lowest low / highest high of recent bars is used.
 
 	The stop for the selected side is shown as a horizontal line the user can drag.
@@ -99,6 +100,7 @@ enum InputIndexEnum : int
 	INPUT_KEY_HALF_SIZE = 39,
 	INPUT_KEY_ADD = 40,
 	INPUT_KEY_RESET = 41,
+	INPUT_KEY_REDUCE = 42,
 };
 
 // Persistent variable keys.
@@ -119,8 +121,6 @@ enum PersistentDoubleEnum : int
 	PD_LONG_LINE_LAST_PRICE = 1,
 	PD_SHORT_LINE_LAST_PRICE = 2,
 	PD_ENTRY_STOP = 3,
-	PD_ENTRY_TARGET1 = 4,  // first target price of the entry, for Add 1
-	PD_ENTRY_ONE_R = 5,    // entry to stop distance of the entry, for Add 1
 	PD_LAST_ORDER_KEY_TIME = 6,  // when an order hotkey last fired, to ignore key auto-repeat
 	PD_LAST_IGNORED_LOG_TIME = 7,  // when an ignored repeat was last logged, so a held key logs once
 };
@@ -443,7 +443,14 @@ SCString RiskEntry_DescribePlan(SCStudyInterfaceRef sc, const char* Label, const
 	if (Plan.IsManualStop)
 		StopSource = " (line)";
 	else if (Plan.IsFallbackStop)
-		StopSource.Format(" (no swing, %d-bar %s)", sc.Input[INPUT_FALLBACK_BARS].GetInt(), Plan.EntryPrice > Plan.StopPrice ? "low" : "high");
+	{
+		const int FallbackBars = sc.Input[INPUT_FALLBACK_BARS].GetInt();
+		const char* Side = Plan.EntryPrice > Plan.StopPrice ? "low" : "high";
+		if (FallbackBars == 1)
+			StopSource.Format(" (no swing, candle %s)", Side);
+		else
+			StopSource.Format(" (no swing, %d-bar %s)", FallbackBars, Side);
+	}
 
 	Text.Format("%s: %d @ ~%s  Stop %s%s  Risk $%.2f"
 		, Label
@@ -559,8 +566,6 @@ bool RiskEntry_SubmitEntry(SCStudyInterfaceRef sc, int Direction, double FixedSt
 		// The stop at entry sets 1R for the position status text.
 		sc.GetPersistentDouble(PD_ENTRY_STOP) = Plan.StopPrice;
 		sc.GetPersistentInt(PI_ENTRY_DIRECTION) = Direction;
-		sc.GetPersistentDouble(PD_ENTRY_TARGET1) = Plan.TargetPrices[0];
-		sc.GetPersistentDouble(PD_ENTRY_ONE_R) = (Plan.EntryPrice - Plan.StopPrice) * Direction;
 
 		Message = "Risk Entry: sent ";
 		Message += RiskEntry_DescribePlan(sc, Label, Plan, true);
@@ -725,75 +730,257 @@ s_RiskEntryPositionStop RiskEntry_GetPositionStop(SCStudyInterfaceRef sc, int Po
 }
 
 /*==========================================================================*/
-// Add 1: one contract at market on the position's side, paired OCO with its own
-// target 0.5R beyond the entry's first target and its own stop at the working
-// stop's price. Needs an entry sent by this study, which is where 1R and the
-// first target come from. Returns true if the order was accepted.
+// The study's trading settings, put back when this goes out of scope, so Add 1 and
+// Reduce 1 can change them for their one order.
+struct s_RiskEntryTradingSettings
+{
+	SCStudyInterfaceRef sc;
+	int ScaleIn, ScaleOut, AttachedOrders, GUIAttachedOrders, CancelOnEntry,
+		MultipleEntries, EntryWithWorkingOrders, MaximumPosition, Reversals;
+
+	explicit s_RiskEntryTradingSettings(SCStudyInterfaceRef Study)
+		: sc(Study)
+		, ScaleIn(Study.SupportTradingScaleIn)
+		, ScaleOut(Study.SupportTradingScaleOut)
+		, AttachedOrders(Study.SupportAttachedOrdersForTrading)
+		, GUIAttachedOrders(Study.UseGUIAttachedOrderSetting)
+		, CancelOnEntry(Study.CancelAllOrdersOnEntriesAndReversals)
+		, MultipleEntries(Study.AllowMultipleEntriesInSameDirection)
+		, EntryWithWorkingOrders(Study.AllowEntryWithWorkingOrders)
+		, MaximumPosition(Study.MaximumPositionAllowed)
+		, Reversals(Study.SupportReversals)
+	{
+	}
+
+	~s_RiskEntryTradingSettings()
+	{
+		sc.SupportTradingScaleIn = ScaleIn;
+		sc.SupportTradingScaleOut = ScaleOut;
+		sc.SupportAttachedOrdersForTrading = AttachedOrders;
+		sc.UseGUIAttachedOrderSetting = GUIAttachedOrders;
+		sc.CancelAllOrdersOnEntriesAndReversals = CancelOnEntry;
+		sc.AllowMultipleEntriesInSameDirection = MultipleEntries;
+		sc.AllowEntryWithWorkingOrders = EntryWithWorkingOrders;
+		sc.MaximumPositionAllowed = MaximumPosition;
+		sc.SupportReversals = Reversals;
+	}
+};
+
+/*==========================================================================*/
+// Add 1: one contract at market on the position's side. Sierra Chart adds it to
+// the existing targets and stop (scale in), so no new bracket is placed. Needs a
+// working stop. Returns true if the order was accepted.
 bool RiskEntry_SubmitAdd(SCStudyInterfaceRef sc, int PositionDirection, const s_SCPositionData& PositionData)
 {
-	const char* Label = (PositionDirection == DIRECTION_LONG) ? "Add 1 Buy" : "Add 1 Sell";
+	const int Quantity = static_cast<int>(fabs(PositionData.PositionQuantity));
 	SCString Message;
 
-	const double FirstTarget = sc.GetPersistentDouble(PD_ENTRY_TARGET1);
-	const double OneR = sc.GetPersistentDouble(PD_ENTRY_ONE_R);
-
-	if (sc.GetPersistentInt(PI_ENTRY_DIRECTION) != PositionDirection || FirstTarget == 0.0 || OneR <= 0.0)
+	if (RiskEntry_GetPositionStop(sc, PositionDirection, PositionData.AveragePrice).Price == 0.0)
 	{
-		Message.Format("Risk Entry: %s not sent. The first target isn't known: the position wasn't entered by this study on this chart, or the chart was reopened since.", Label);
-		sc.AddMessageToLog(Message, 1);
+		sc.AddMessageToLog("Risk Entry: Add 1 not sent. No working stop.", 1);
 		return false;
 	}
 
-	const s_RiskEntryPositionStop Stop = RiskEntry_GetPositionStop(sc, PositionDirection, PositionData.AveragePrice);
+	const s_RiskEntryTradingSettings Restore(sc);
 
-	if (Stop.Price == 0.0)
-	{
-		Message.Format("Risk Entry: %s not sent. No working stop.", Label);
-		sc.AddMessageToLog(Message, 1);
-		return false;
-	}
-
-	const double TargetPrice = sc.RoundToTickSize(FirstTarget + PositionDirection * 0.5 * OneR);
-	double Price = (PositionDirection == DIRECTION_LONG) ? sc.Ask : sc.Bid;
-	if (Price == 0.0)
-		Price = sc.LastTradePrice;
-
-	if ((Price - Stop.Price) * PositionDirection <= 0.0 || (TargetPrice - Price) * PositionDirection <= 0.0)
-	{
-		Message.Format("Risk Entry: %s not sent. Price %s is not between the stop %s and the add's target %s."
-			, Label
-			, sc.FormatGraphValue(Price, sc.BaseGraphValueFormat).GetChars()
-			, sc.FormatGraphValue(Stop.Price, sc.BaseGraphValueFormat).GetChars()
-			, sc.FormatGraphValue(TargetPrice, sc.BaseGraphValueFormat).GetChars());
-		sc.AddMessageToLog(Message, 1);
-		return false;
-	}
+	sc.SupportTradingScaleIn = 1;
+	sc.SupportTradingScaleOut = 0;
+	sc.SupportAttachedOrdersForTrading = 1;
+	sc.UseGUIAttachedOrderSetting = 0;
+	sc.CancelAllOrdersOnEntriesAndReversals = 0;
+	sc.AllowMultipleEntriesInSameDirection = 1;
+	sc.AllowEntryWithWorkingOrders = 1;
+	sc.SupportReversals = 0;
+	sc.MaximumPositionAllowed = Quantity + 1;
 
 	s_SCNewOrder NewOrder;
 	NewOrder.OrderQuantity = 1;
 	NewOrder.OrderType = SCT_ORDERTYPE_MARKET;
 	NewOrder.TimeInForce = SCT_TIF_GOOD_TILL_CANCELED;
 	NewOrder.TextTag = "Risk Entry Add";
-	NewOrder.Target1Price = TargetPrice;
-	NewOrder.Stop1Price = Stop.Price;
-	NewOrder.AttachedOrderTarget1Type = SCT_ORDERTYPE_LIMIT;
-	NewOrder.AttachedOrderStop1Type = SCT_ORDERTYPE_STOP;
 
-	// Adding to a position needs these whatever Allow Entry When Position or Orders Exist says.
-	sc.AllowMultipleEntriesInSameDirection = true;
-	sc.AllowEntryWithWorkingOrders = true;
-	sc.MaximumPositionAllowed = static_cast<int>(fabs(PositionData.PositionQuantity)) + 1;
-
-	const int Result = static_cast<int>(PositionDirection == DIRECTION_LONG ? sc.BuyEntry(NewOrder) : sc.SellEntry(NewOrder));
+	const bool IsLong = PositionDirection == DIRECTION_LONG;
+	const int Result = static_cast<int>(IsLong ? sc.BuyEntry(NewOrder) : sc.SellEntry(NewOrder));
 
 	if (Result > 0)
-		Message.Format("Risk Entry: sent %s: 1 @ ~%s  Stop %s  Target %s"
-			, Label
-			, sc.FormatGraphValue(Price, sc.BaseGraphValueFormat).GetChars()
-			, sc.FormatGraphValue(Stop.Price, sc.BaseGraphValueFormat).GetChars()
-			, sc.FormatGraphValue(TargetPrice, sc.BaseGraphValueFormat).GetChars());
+		Message.Format("Risk Entry: sent Add 1 %s: position %d to %d", IsLong ? "Buy" : "Sell", Quantity, Quantity + 1);
 	else
-		Message.Format("Risk Entry: %s order error. %s", Label, sc.GetTradingErrorTextMessage(Result));
+		Message.Format("Risk Entry: Add 1 order error. %s", sc.GetTradingErrorTextMessage(Result));
+
+	sc.AddMessageToLog(Message, Result > 0 ? 0 : 1);
+	return Result > 0;
+}
+
+/*==========================================================================*/
+// Reduce 1: takes one contract off the bracket, then closes it at market. Sierra
+// Chart doesn't scale the bracket out for an order sent by a study, so the study
+// changes it:
+// - the target with the most contracts (the nearest one on a tie) loses 1, and
+//   so does its own stop, or a common stop is set to the new position size. The
+//   bracket changes first, so the stop is never bigger than the position. The
+//   contract is then closed with an order submitted directly: Sierra Chart's exit
+//   and entry calls both ignore it while the targets and stop cover the position
+//   (the Trade Copier sends its exits the same way).
+// - when every target has 1 contract, the nearest target is moved to the market
+//   so it fills, like a target hit. Nothing is canceled: canceling one order of a
+//   Stop All bracket cancels every stop.
+// Needs at least 2 contracts: closing the last one is a flatten. Returns true if
+// the order was accepted.
+bool RiskEntry_SubmitReduce(SCStudyInterfaceRef sc, int PositionDirection, const s_SCPositionData& PositionData)
+{
+	const int Quantity = static_cast<int>(fabs(PositionData.PositionQuantity));
+	const bool IsLong = PositionDirection == DIRECTION_LONG;
+	const BuySellEnum ExitSide = IsLong ? BSE_SELL : BSE_BUY;
+	SCString Message;
+
+	if (Quantity < 2)
+	{
+		sc.AddMessageToLog("Risk Entry: Reduce 1 not sent. The position is 1 contract; flatten it instead.", 1);
+		return false;
+	}
+
+	double Price = IsLong ? sc.Bid : sc.Ask;
+	if (Price == 0.0)
+		Price = sc.LastTradePrice;
+
+	// The working targets (limit orders) and stops on the exit side. The order
+	// fields needed are kept, since Sierra Chart 2990+ orders can't be copied.
+	struct s_BracketOrder
+	{
+		uint64_t ID = 0;
+		uint64_t ParentID = 0;
+		double Price = 0.0;
+		double OrderQuantity = 0.0;
+		double FilledQuantity = 0.0;
+
+		void Set(const s_SCTradeOrder& Order)
+		{
+			ID = Order.InternalOrderID;
+			ParentID = Order.ParentInternalOrderID;
+			Price = Order.Price1;
+			OrderQuantity = Order.OrderQuantity;
+			FilledQuantity = Order.FilledQuantity;
+		}
+	};
+
+	s_SCTradeOrder Order;
+	s_BracketOrder Target;
+	bool HasTarget = false;
+	int TargetQuantity = 0;
+	int NumStops = 0;
+	for (int Index = 0; sc.GetOrderByIndex(Index, Order) != SCTRADING_ORDER_ERROR; ++Index)
+	{
+		if (!IsWorkingOrderStatus(Order.OrderStatusCode) || Order.BuySell != ExitSide)
+			continue;
+
+		if (Order.OrderTypeAsInt == SCT_ORDERTYPE_STOP || Order.OrderTypeAsInt == SCT_ORDERTYPE_STOP_LIMIT)
+		{
+			++NumStops;
+			continue;
+		}
+
+		if (Order.OrderTypeAsInt != SCT_ORDERTYPE_LIMIT)
+			continue;
+
+		const int Remaining = static_cast<int>(Order.OrderQuantity - Order.FilledQuantity);
+		if (!HasTarget || Remaining > TargetQuantity
+			|| (Remaining == TargetQuantity && fabs(Order.Price1 - Price) < fabs(Target.Price - Price)))
+		{
+			Target.Set(Order);
+			TargetQuantity = Remaining;
+			HasTarget = true;
+		}
+	}
+
+	// The stop to shrink: the only stop (a common stop), or the target's own stop,
+	// which was placed with it and has the same parent order.
+	s_BracketOrder Stop;
+	bool HasStop = false;
+	for (int Index = 0; sc.GetOrderByIndex(Index, Order) != SCTRADING_ORDER_ERROR; ++Index)
+	{
+		if (!IsWorkingOrderStatus(Order.OrderStatusCode) || Order.BuySell != ExitSide
+			|| (Order.OrderTypeAsInt != SCT_ORDERTYPE_STOP && Order.OrderTypeAsInt != SCT_ORDERTYPE_STOP_LIMIT))
+			continue;
+
+		if (NumStops == 1 || (HasTarget && Order.ParentInternalOrderID != 0 && Order.ParentInternalOrderID == Target.ParentID))
+		{
+			Stop.Set(Order);
+			HasStop = true;
+			break;
+		}
+	}
+	const bool IsCommonStop = HasStop && NumStops == 1;
+
+	// Every target has 1 contract: fill the nearest one now.
+	if (HasTarget && TargetQuantity < 2)
+	{
+		s_SCNewOrder Modification;
+		Modification.InternalOrderID = Target.ID;
+		Modification.Price1 = sc.RoundToTickSize(Price);
+		const int Result = sc.ModifyOrder(Modification);
+
+		if (Result > 0)
+			Message.Format("Risk Entry: sent Reduce 1: position %d to %d (target %s moved to the market, %s)", Quantity, Quantity - 1,
+				sc.FormatGraphValue(Target.Price, sc.BaseGraphValueFormat).GetChars(), sc.FormatGraphValue(Modification.Price1, sc.BaseGraphValueFormat).GetChars());
+		else
+			Message.Format("Risk Entry: Reduce 1 error moving the target to the market. %s", sc.GetTradingErrorTextMessage(Result));
+
+		sc.AddMessageToLog(Message, Result > 0 ? 0 : 1);
+		return Result > 0;
+	}
+
+	SCString Changes;
+	if (HasTarget)
+	{
+		s_SCNewOrder Modification;
+		Modification.InternalOrderID = Target.ID;
+		Modification.Price1 = Target.Price;
+		Modification.OrderQuantity = Target.OrderQuantity - 1;
+		sc.ModifyOrder(Modification);
+		Changes.Format("target %s x%d to x%d", sc.FormatGraphValue(Target.Price, sc.BaseGraphValueFormat).GetChars(), TargetQuantity, TargetQuantity - 1);
+	}
+
+	if (HasStop)
+	{
+		const int StopQuantity = static_cast<int>(Stop.OrderQuantity - Stop.FilledQuantity);
+		const int NewStopQuantity = IsCommonStop ? Quantity - 1 : StopQuantity - 1;
+
+		if (NewStopQuantity >= 1 && NewStopQuantity != StopQuantity)
+		{
+			s_SCNewOrder Modification;
+			Modification.InternalOrderID = Stop.ID;
+			Modification.Price1 = Stop.Price;
+			Modification.OrderQuantity = Stop.FilledQuantity + NewStopQuantity;
+			sc.ModifyOrder(Modification);
+		}
+
+		Changes.AppendFormat("%sstop x%d to x%d", Changes.IsEmpty() ? "" : ", ", StopQuantity, max(NewStopQuantity, 1));
+	}
+
+	// The closing order on its own: no bracket of its own, and nothing else changed or canceled.
+	const s_RiskEntryTradingSettings Restore(sc);
+	sc.SupportTradingScaleIn = 0;
+	sc.SupportTradingScaleOut = 0;
+	sc.SupportAttachedOrdersForTrading = 0;
+	sc.UseGUIAttachedOrderSetting = 0;
+	sc.SupportReversals = 0;
+	sc.CancelAllOrdersOnEntriesAndReversals = 0;
+
+	s_SCNewOrder NewOrder;
+	NewOrder.OrderQuantity = 1;
+	NewOrder.OrderType = SCT_ORDERTYPE_MARKET;
+	NewOrder.TimeInForce = SCT_TIF_GOOD_TILL_CANCELED;
+	NewOrder.TextTag = "Risk Entry Reduce";
+	NewOrder.Symbol = sc.GetTradeSymbol();
+	NewOrder.TradeAccount = sc.SelectedTradeAccount;
+	const int Result = sc.InternalSubmitOrder(NewOrder, sc.ArraySize - 1, ExitSide);
+
+	if (Result > 0)
+		Message.Format("Risk Entry: sent Reduce 1 %s: position %d to %d (%s)", IsLong ? "Sell" : "Buy", Quantity, Quantity - 1,
+			Changes.IsEmpty() ? "no target or stop found" : Changes.GetChars());
+	else
+		Message.Format("Risk Entry: Reduce 1 order error, after changing the bracket (%s). %s",
+			Changes.IsEmpty() ? "nothing" : Changes.GetChars(), sc.GetTradingErrorTextMessage(Result));
 
 	sc.AddMessageToLog(Message, Result > 0 ? 0 : 1);
 	return Result > 0;
@@ -947,11 +1134,12 @@ SCSFExport scsf_RiskEntry(SCStudyInterfaceRef sc)
 	SCInputRef Input_KeyHalfSize = sc.Input[INPUT_KEY_HALF_SIZE];
 	SCInputRef Input_KeyAdd = sc.Input[INPUT_KEY_ADD];
 	SCInputRef Input_KeyReset = sc.Input[INPUT_KEY_RESET];
+	SCInputRef Input_KeyReduce = sc.Input[INPUT_KEY_REDUCE];
 
 	if (sc.SetDefaults)
 	{
 		sc.GraphName = "Risk Entry";
-		sc.StudyDescription = "Market entry sized to a dollar risk, with the stop beyond the previous swing and up to 4 OCO limit targets. Hotkeys (set in the inputs) change direction, execute, execute at half size, add 1 contract and reset the stop line, on the chart that has focus.";
+		sc.StudyDescription = "Market entry sized to a dollar risk, with the stop beyond the previous swing and up to 4 OCO limit targets. Hotkeys (set in the inputs) change direction, execute, execute at half size, add or reduce 1 contract using existing brackets, and reset the stop line, on the chart that has focus.";
 
 		sc.AutoLoop = 0;
 		sc.GraphRegion = 0;
@@ -995,12 +1183,12 @@ SCSFExport scsf_RiskEntry(SCStudyInterfaceRef sc)
 		Input_CommissionPerContract.SetFloatLimits(0.0f, FLT_MAX);
 
 		Input_SwingStrength.Name = "Swing Strength (Bars Each Side)";
-		Input_SwingStrength.SetInt(3);
+		Input_SwingStrength.SetInt(1);
 		Input_SwingStrength.SetIntLimits(1, 50);
 
 		Input_MaxBarsBack.Name = "Maximum Bars to Search Back for Swing";
-		Input_MaxBarsBack.SetInt(100);
-		Input_MaxBarsBack.SetIntLimits(5, 5000);
+		Input_MaxBarsBack.SetInt(4);
+		Input_MaxBarsBack.SetIntLimits(2, 5000);
 
 		Input_StopOffsetInTicks.Name = "Stop Offset Beyond Swing (Ticks)";
 		Input_StopOffsetInTicks.SetInt(1);
@@ -1070,7 +1258,7 @@ SCSFExport scsf_RiskEntry(SCStudyInterfaceRef sc)
 		Input_UseFallbackStop.SetYesNo(true);
 
 		Input_FallbackLookback.Name = "Bars for Lowest Low / Highest High";
-		Input_FallbackLookback.SetInt(20);
+		Input_FallbackLookback.SetInt(1);
 		Input_FallbackLookback.SetIntLimits(1, 5000);
 
 		Input_TextOnRightSide.Name = "Text - Show on Right Side";
@@ -1095,6 +1283,10 @@ SCSFExport scsf_RiskEntry(SCStudyInterfaceRef sc)
 		Input_KeyAdd.Name = "Key: Add 1 (in a position)";
 		Input_KeyAdd.SetCustomInputStrings(RISKENTRY_KEY_LIST);
 		Input_KeyAdd.SetCustomInputIndex(RiskEntry_KeyIndex('K'));
+
+		Input_KeyReduce.Name = "Key: Reduce 1 (in a position)";
+		Input_KeyReduce.SetCustomInputStrings(RISKENTRY_KEY_LIST);
+		Input_KeyReduce.SetCustomInputIndex(RiskEntry_KeyIndex('M'));
 
 		Input_KeyReset.Name = "Key: Default Stop (reset the stop line to the swing)";
 		Input_KeyReset.SetCustomInputStrings(RISKENTRY_KEY_LIST);
@@ -1159,6 +1351,7 @@ SCSFExport scsf_RiskEntry(SCStudyInterfaceRef sc)
 		Input_KeyExecute.DisplayOrder = DisplayOrder++;
 		Input_KeyHalfSize.DisplayOrder = DisplayOrder++;
 		Input_KeyAdd.DisplayOrder = DisplayOrder++;
+		Input_KeyReduce.DisplayOrder = DisplayOrder++;
 		Input_KeyReset.DisplayOrder = DisplayOrder++;
 
 		Input_HeadingDisplay.DisplayOrder = DisplayOrder++;
@@ -1231,6 +1424,7 @@ SCSFExport scsf_RiskEntry(SCStudyInterfaceRef sc)
 	bool ExecuteRequested = false;
 	int StopMultiplier = 1;  // 2 for Execute 0.5X
 	bool AddRequested = false;
+	bool ReduceRequested = false;
 	bool ResetStopLine = false;
 
 	const int KeyCode = sc.KeyboardKeyEventCode;
@@ -1240,6 +1434,7 @@ SCSFExport scsf_RiskEntry(SCStudyInterfaceRef sc)
 			|| KeyCode == RiskEntry_KeyCode(Input_KeyExecute.GetIndex())
 			|| KeyCode == RiskEntry_KeyCode(Input_KeyHalfSize.GetIndex())
 			|| KeyCode == RiskEntry_KeyCode(Input_KeyAdd.GetIndex())
+			|| KeyCode == RiskEntry_KeyCode(Input_KeyReduce.GetIndex())
 			|| KeyCode == RiskEntry_KeyCode(Input_KeyReset.GetIndex()));
 
 	// Hiding the study turns its hotkeys off. A press says so in the Message Log,
@@ -1270,13 +1465,15 @@ SCSFExport scsf_RiskEntry(SCStudyInterfaceRef sc)
 		}
 		else if (KeyCode == RiskEntry_KeyCode(Input_KeyAdd.GetIndex()))
 			AddRequested = true;
+		else if (KeyCode == RiskEntry_KeyCode(Input_KeyReduce.GetIndex()))
+			ReduceRequested = true;
 		else if (UseDraggableStopLines && KeyCode == RiskEntry_KeyCode(Input_KeyReset.GetIndex()))
 			ResetStopLine = true;
 	}
 
 	// A held key repeats. Order keys within 1 second of the last one are ignored, so
 	// holding Execute down a moment too long can't send a second order.
-	if (ExecuteRequested || AddRequested)
+	if (ExecuteRequested || AddRequested || ReduceRequested)
 	{
 		double& r_LastOrderKeyTime = sc.GetPersistentDouble(PD_LAST_ORDER_KEY_TIME);
 		const double Now = sc.CurrentSystemDateTimeMS.GetAsDouble();
@@ -1292,6 +1489,7 @@ SCSFExport scsf_RiskEntry(SCStudyInterfaceRef sc)
 
 			ExecuteRequested = false;
 			AddRequested = false;
+			ReduceRequested = false;
 		}
 		else
 			r_LastOrderKeyTime = Now;
@@ -1318,8 +1516,6 @@ SCSFExport scsf_RiskEntry(SCStudyInterfaceRef sc)
 	{
 		sc.GetPersistentDouble(PD_ENTRY_STOP) = 0.0;
 		sc.GetPersistentInt(PI_ENTRY_DIRECTION) = 0;
-		sc.GetPersistentDouble(PD_ENTRY_TARGET1) = 0.0;
-		sc.GetPersistentDouble(PD_ENTRY_ONE_R) = 0.0;
 	}
 
 	r_WasInPosition = InPosition;
@@ -1344,6 +1540,16 @@ SCSFExport scsf_RiskEntry(SCStudyInterfaceRef sc)
 			sc.AddMessageToLog("Risk Entry: Add 1 needs an open position.", 1);
 		else
 			RiskEntry_SubmitAdd(sc, PositionDirection, PositionData);
+	}
+
+	if (ReduceRequested)
+	{
+		if (!Input_Enabled.GetYesNo())
+			sc.AddMessageToLog("Risk Entry: study is not enabled.", 1);
+		else if (!InPosition)
+			sc.AddMessageToLog("Risk Entry: Reduce 1 needs an open position.", 1);
+		else
+			RiskEntry_SubmitReduce(sc, PositionDirection, PositionData);
 	}
 
 	// Execute uses the stop the line is showing, so a pivot that confirms at the
@@ -4766,3 +4972,439 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 	State.WrittenThroughIndex = LastIndex;
 }
 }  // namespace study_AnchoredVbP
+
+// ==========================================================================
+// RTH VWAP
+// ==========================================================================
+namespace study_RTHVWAP {
+// ----- RTHVWAP/RTHVWAP.cpp
+// RTH VWAP: a VWAP with standard deviation bands that resets at the RTH open
+// and only counts RTH bars, drawn on a 24-hour (ETH) chart.
+//
+// It does the same calculation as Sierra's built-in Volume Weighted Average
+// Price study (Studies3.cpp), with the same four band methods (VWAP Variance,
+// Fixed Offset, Standard Deviation, Percentage) and the same Input Data,
+// Volume Type and Base On Underlying Data inputs. The only difference is which
+// bars are counted: a bar is in RTH when its start time is at or after the RTH
+// open and before the RTH close. So the values match a built-in VWAP on an
+// RTH-only chart of the same symbol, without needing that second chart.
+//
+// - The VWAP resets on the first RTH bar of each day.
+// - Outside RTH it draws nothing, or, with Outside RTH set to Hold Last RTH
+//   Values, it carries the last RTH values across the overnight session.
+// - RTH times come from the RTH Open / Close inputs (9:30 to 16:00 by
+//   default, in the chart's time zone), or from the chart's day session times.
+// - An open later than the close (a window across midnight) works too.
+//
+// Running sums are kept in doubles between calls, and only the last bar is
+// recalculated on each update.
+
+// (moved to top) #include "sierrachart.h"
+
+// (replaced by the shared SCDLLName) SCDLLName("MishMashTrader Studies: RTH VWAP")
+
+enum RTHVWAPBandMethodEnum
+{
+	RTHVWAP_BANDS_VWAP_VARIANCE = 0,
+	RTHVWAP_BANDS_FIXED_OFFSET,
+	RTHVWAP_BANDS_STANDARD_DEVIATION,
+	RTHVWAP_BANDS_PERCENTAGE
+};
+
+enum RTHVWAPTimesEnum
+{
+	RTHVWAP_TIMES_INPUTS = 0,
+	RTHVWAP_TIMES_CHART_DAY_SESSION
+};
+
+enum RTHVWAPOutsideEnum
+{
+	RTHVWAP_OUTSIDE_HIDE = 0,
+	RTHVWAP_OUTSIDE_HOLD
+};
+
+// Sums for the RTH session so far.
+struct RTHVWAPSums
+{
+	double PriceTimesVolume = 0;
+	double PriceSquaredTimesVolume = 0;
+	double Volume = 0;
+	double VarianceTimesVolume = 0;  // sum of (price - VWAP)^2 * volume, for VWAP Variance
+	int SessionStartIndex = -1;      // first bar of the session, -1 before any RTH bar
+};
+
+struct RTHVWAPSettings
+{
+	int OpenSeconds = 0;   // time of day, inclusive
+	int CloseSeconds = 0;  // time of day, exclusive
+	int InputDataIndex = SC_LAST;
+	int VolumeType = 0;    // 0 total, 1 bid, 2 ask
+	bool UseUnderlying = false;
+};
+
+/*==========================================================================*/
+// Is the bar inside RTH, and which RTH day does it belong to.
+bool RTHVWAP_InRTH(SCStudyInterfaceRef sc, const RTHVWAPSettings& Settings, const int Index, int& r_SessionDate)
+{
+	const SCDateTime BarTime = sc.BaseDateTimeIn[Index];
+	const int Seconds = BarTime.GetTimeInSecondsWithoutMilliseconds();
+	r_SessionDate = BarTime.GetDate();
+
+	if (Settings.OpenSeconds == Settings.CloseSeconds)
+		return false;
+
+	if (Settings.OpenSeconds < Settings.CloseSeconds)
+		return Seconds >= Settings.OpenSeconds && Seconds < Settings.CloseSeconds;
+
+	// Window across midnight: the part after midnight belongs to the day before.
+	if (Seconds >= Settings.OpenSeconds)
+		return true;
+	if (Seconds < Settings.CloseSeconds)
+	{
+		r_SessionDate -= 1;
+		return true;
+	}
+	return false;
+}
+
+/*==========================================================================*/
+// Adds bar Index to the sums, resetting them first if the bar starts a new RTH
+// session. Returns false if the bar is outside RTH (the sums are unchanged).
+// With UseUnderlying, the caller checks that Volume at Price data is ready.
+bool RTHVWAP_AddBar(SCStudyInterfaceRef sc, const RTHVWAPSettings& Settings, const int Index, RTHVWAPSums& r_Sums)
+{
+	int SessionDate = 0;
+	if (!RTHVWAP_InRTH(sc, Settings, Index, SessionDate))
+		return false;
+
+	bool NewSession = (Index == 0 || r_Sums.SessionStartIndex < 0);
+	if (!NewSession)
+	{
+		int PriorDate = 0;
+		const bool PriorInRTH = RTHVWAP_InRTH(sc, Settings, Index - 1, PriorDate);
+		NewSession = !PriorInRTH || PriorDate != SessionDate;
+	}
+
+	double BarPriceTimesVolume = 0;
+	double BarPriceSquaredTimesVolume = 0;
+	double BarVolume = 0;
+
+	const double CurrentPrice = sc.BaseDataIn[Settings.InputDataIndex][Index];
+
+	if (Settings.UseUnderlying)
+	{
+		const s_VolumeAtPriceV2* p_VolumeAtPrice = nullptr;
+		const int NumElements = sc.VolumeAtPriceForBars->GetSizeAtBarIndex(Index);
+		for (int VAPIndex = 0; VAPIndex < NumElements; ++VAPIndex)
+		{
+			if (!sc.VolumeAtPriceForBars->GetVAPElementAtIndex(Index, VAPIndex, &p_VolumeAtPrice) || p_VolumeAtPrice == nullptr)
+				continue;
+
+			const double Price = p_VolumeAtPrice->PriceInTicks * sc.TickSize;
+
+			double VolumeToUse = 0;
+			if (Settings.VolumeType == 1)
+				VolumeToUse = p_VolumeAtPrice->GetBidVolume();
+			else if (Settings.VolumeType == 2)
+				VolumeToUse = p_VolumeAtPrice->GetAskVolume();
+			else
+				VolumeToUse = p_VolumeAtPrice->GetVolume();
+
+			BarPriceTimesVolume += Price * VolumeToUse;
+			BarPriceSquaredTimesVolume += Price * Price * VolumeToUse;
+			BarVolume += VolumeToUse;
+		}
+	}
+	else
+	{
+		BarVolume = sc.Volume[Index];
+		BarPriceTimesVolume = CurrentPrice * BarVolume;
+		BarPriceSquaredTimesVolume = CurrentPrice * CurrentPrice * BarVolume;
+	}
+
+	if (NewSession)
+	{
+		r_Sums = RTHVWAPSums();
+		r_Sums.SessionStartIndex = Index;
+	}
+
+	r_Sums.PriceTimesVolume += BarPriceTimesVolume;
+	r_Sums.PriceSquaredTimesVolume += BarPriceSquaredTimesVolume;
+	r_Sums.Volume += BarVolume;
+
+	// As the built-in study: the bar's price against the VWAP including this
+	// bar, weighted by the bar's total volume.
+	if (r_Sums.Volume != 0)
+	{
+		const double VWAP = r_Sums.PriceTimesVolume / r_Sums.Volume;
+		r_Sums.VarianceTimesVolume += (CurrentPrice - VWAP) * (CurrentPrice - VWAP) * sc.Volume[Index];
+	}
+
+	return true;
+}
+
+/*==========================================================================*/
+SCSFExport scsf_MMT_RTHVWAP(SCStudyInterfaceRef sc)
+{
+	SCSubgraphRef Subgraph_VWAP = sc.Subgraph[0];
+	SCFloatArrayRef Array_StdDev = Subgraph_VWAP.Arrays[0];
+
+	// Bands: Top Band N is sc.Subgraph[2N - 1], Bottom Band N is sc.Subgraph[2N].
+	const int NumBands = 4;
+	auto Subgraph_Top = [&](const int Band) -> SCSubgraphRef { return sc.Subgraph[1 + 2 * Band]; };
+	auto Subgraph_Bottom = [&](const int Band) -> SCSubgraphRef { return sc.Subgraph[2 + 2 * Band]; };
+
+	SCInputRef Input_SessionTimes = sc.Input[0];
+	SCInputRef Input_RTHOpen = sc.Input[1];
+	SCInputRef Input_RTHClose = sc.Input[2];
+	SCInputRef Input_OutsideRTH = sc.Input[3];
+	SCInputRef Input_InputData = sc.Input[4];
+	SCInputRef Input_VolumeType = sc.Input[5];
+	SCInputRef Input_BaseOnUnderlying = sc.Input[6];
+	SCInputRef Input_BandMethod = sc.Input[7];
+	auto Input_BandMultiplier = [&](const int Band) -> SCInputRef { return sc.Input[8 + Band]; };
+
+	if (sc.SetDefaults)
+	{
+		sc.GraphName = "RTH VWAP";
+		sc.StudyDescription = "VWAP with standard deviation bands that resets at the RTH open and counts only RTH bars, for a 24-hour chart. Same calculation and band methods as the built-in Volume Weighted Average Price study on an RTH-only chart.";
+		sc.GraphRegion = 0;
+		sc.AutoLoop = 0;
+		sc.DrawZeros = 0;
+		sc.ValueFormat = VALUEFORMAT_INHERITED;
+		sc.ScaleRangeType = SCALE_SAMEASREGION;
+
+		Subgraph_VWAP.Name = "RTH VWAP";
+		Subgraph_VWAP.DrawStyle = DRAWSTYLE_LINE_SKIP_ZEROS;
+		Subgraph_VWAP.LineStyle = LINESTYLE_SOLID;
+		Subgraph_VWAP.LineWidth = 2;
+		Subgraph_VWAP.PrimaryColor = RGB(128, 0, 128);
+		Subgraph_VWAP.DrawZeros = 0;
+
+		// Band 1 hidden, Band 3 in the Alternate style, all bands width 1.
+		// Line Skip Zeros, so a line ends at the RTH close instead of joining
+		// the next RTH open across the empty overnight bars.
+		const unsigned int BandDrawStyles[NumBands] = { DRAWSTYLE_IGNORE, DRAWSTYLE_LINE_SKIP_ZEROS, DRAWSTYLE_LINE_SKIP_ZEROS, DRAWSTYLE_LINE_SKIP_ZEROS };
+		const SubgraphLineStyles BandLineStyles[NumBands] = { LINESTYLE_SOLID, LINESTYLE_SOLID, LINESTYLE_ALTERNATE, LINESTYLE_SOLID };
+
+		for (int Band = 0; Band < NumBands; ++Band)
+		{
+			SCString TopName, BottomName;
+			TopName.Format("RTH Top Band %d", Band + 1);
+			BottomName.Format("RTH Bottom Band %d", Band + 1);
+
+			Subgraph_Top(Band).Name = TopName;
+			Subgraph_Bottom(Band).Name = BottomName;
+
+			for (int Side = 0; Side < 2; ++Side)
+			{
+				SCSubgraphRef Subgraph = Side == 0 ? Subgraph_Top(Band) : Subgraph_Bottom(Band);
+				Subgraph.DrawStyle = BandDrawStyles[Band];
+				Subgraph.LineStyle = BandLineStyles[Band];
+				Subgraph.LineWidth = 1;
+				Subgraph.PrimaryColor = RGB(255, 128, 64);
+				Subgraph.DrawZeros = 0;
+			}
+		}
+
+		Input_SessionTimes.Name = "RTH Times From";
+		Input_SessionTimes.SetCustomInputStrings("RTH Open / Close Inputs;Chart's Day Session Times");
+		Input_SessionTimes.SetCustomInputIndex(RTHVWAP_TIMES_INPUTS);
+		Input_SessionTimes.SetDescription("RTH Open / Close Inputs uses the two times below. Chart's Day Session Times uses the Start and End Time of the day session in Chart Settings >> Session Times.");
+
+		Input_RTHOpen.Name = "RTH Open Time";
+		Input_RTHOpen.SetTime(9 * SECONDS_PER_HOUR + 30 * SECONDS_PER_MINUTE);
+		Input_RTHOpen.SetDescription("The VWAP resets on the first bar starting at or after this time. In the chart's time zone.");
+
+		Input_RTHClose.Name = "RTH Close Time";
+		Input_RTHClose.SetTime(16 * SECONDS_PER_HOUR);
+		Input_RTHClose.SetDescription("Bars starting at or after this time are not counted. In the chart's time zone.");
+
+		Input_OutsideRTH.Name = "Outside RTH";
+		Input_OutsideRTH.SetCustomInputStrings("Draw Nothing;Hold Last RTH Values");
+		Input_OutsideRTH.SetCustomInputIndex(RTHVWAP_OUTSIDE_HIDE);
+		Input_OutsideRTH.SetDescription("Draw Nothing leaves the overnight session empty. Hold Last RTH Values carries the last RTH VWAP and bands across it until the next RTH open.");
+
+		Input_InputData.Name = "Input Data";
+		Input_InputData.SetInputDataIndex(SC_LAST);
+
+		Input_VolumeType.Name = "Volume Type to Use";
+		Input_VolumeType.SetCustomInputStrings("Total Volume;Bid Volume;Ask Volume");
+		Input_VolumeType.SetCustomInputIndex(0);
+		Input_VolumeType.SetDescription("Only used with Base On Underlying Data.");
+
+		Input_BaseOnUnderlying.Name = "Base On Underlying Data";
+		Input_BaseOnUnderlying.SetYesNo(1);
+		Input_BaseOnUnderlying.SetDescription("Yes uses each traded price and its volume (Volume at Price data), like the built-in study's input. No uses the bar's Input Data price and volume.");
+
+		Input_BandMethod.Name = "Std. Deviation Band Calculation Method";
+		Input_BandMethod.SetCustomInputStrings("VWAP Variance;Fixed Offset;Standard Deviation;Percentage");
+		Input_BandMethod.SetCustomInputIndex(RTHVWAP_BANDS_VWAP_VARIANCE);
+
+		const double DefaultMultipliers[NumBands] = { 0.5, 1.0, 1.5, 2.0 };
+		for (int Band = 0; Band < NumBands; ++Band)
+		{
+			SCString Name;
+			Name.Format("Band %d Std. Deviation Multiplier/Fixed Offset", Band + 1);
+			Input_BandMultiplier(Band).Name = Name;
+			Input_BandMultiplier(Band).SetDouble(DefaultMultipliers[Band]);
+		}
+
+		return;
+	}
+
+	// Sums through the bar before NextIndex. Only completed bars are added, so
+	// the last bar can be recalculated from them on every update.
+	double& r_PriceTimesVolume = sc.GetPersistentDouble(1);
+	double& r_PriceSquaredTimesVolume = sc.GetPersistentDouble(2);
+	double& r_Volume = sc.GetPersistentDouble(3);
+	double& r_VarianceTimesVolume = sc.GetPersistentDouble(4);
+	int& r_SessionStartIndex = sc.GetPersistentInt(1);
+	int& r_NextIndex = sc.GetPersistentInt(2);
+
+	RTHVWAPSettings Settings;
+	if (Input_SessionTimes.GetIndex() == RTHVWAP_TIMES_CHART_DAY_SESSION)
+	{
+		Settings.OpenSeconds = sc.StartTime1;
+		Settings.CloseSeconds = (sc.EndTime1 + 1) % SECONDS_PER_DAY;  // Sierra's end time is the last second in the session
+	}
+	else
+	{
+		Settings.OpenSeconds = Input_RTHOpen.GetTime();
+		Settings.CloseSeconds = Input_RTHClose.GetTime();
+	}
+	Settings.InputDataIndex = Input_InputData.GetInputDataIndex();
+	Settings.VolumeType = Input_VolumeType.GetIndex();
+	Settings.UseUnderlying = Input_BaseOnUnderlying.GetYesNo() != 0;
+
+	const bool HoldOutside = Input_OutsideRTH.GetIndex() == RTHVWAP_OUTSIDE_HOLD;
+	const int BandMethod = Input_BandMethod.GetIndex();
+
+	if (sc.IsFullRecalculation)
+	{
+		if (Settings.UseUnderlying)
+		{
+			if (sc.MaintainVolumeAtPriceData == 0)
+			{
+				sc.MaintainVolumeAtPriceData = 1;
+				sc.FlagToReloadChartData = 1;
+			}
+		}
+		else
+			sc.MaintainVolumeAtPriceData = 0;
+	}
+
+	int StartIndex = sc.UpdateStartIndex;
+	if (StartIndex == 0 || StartIndex < r_NextIndex || r_NextIndex > sc.ArraySize)
+	{
+		StartIndex = 0;
+		r_PriceTimesVolume = 0;
+		r_PriceSquaredTimesVolume = 0;
+		r_Volume = 0;
+		r_VarianceTimesVolume = 0;
+		r_SessionStartIndex = -1;
+		r_NextIndex = 0;
+	}
+
+	RTHVWAPSums Sums;
+	Sums.PriceTimesVolume = r_PriceTimesVolume;
+	Sums.PriceSquaredTimesVolume = r_PriceSquaredTimesVolume;
+	Sums.Volume = r_Volume;
+	Sums.VarianceTimesVolume = r_VarianceTimesVolume;
+	Sums.SessionStartIndex = r_SessionStartIndex;
+
+	auto SaveSums = [&]()
+	{
+		r_PriceTimesVolume = Sums.PriceTimesVolume;
+		r_PriceSquaredTimesVolume = Sums.PriceSquaredTimesVolume;
+		r_Volume = Sums.Volume;
+		r_VarianceTimesVolume = Sums.VarianceTimesVolume;
+		r_SessionStartIndex = Sums.SessionStartIndex;
+	};
+
+	auto ClearBar = [&](const int Index)
+	{
+		Subgraph_VWAP[Index] = 0;
+		Array_StdDev[Index] = 0;
+		for (int Band = 0; Band < NumBands; ++Band)
+		{
+			Subgraph_Top(Band)[Index] = 0;
+			Subgraph_Bottom(Band)[Index] = 0;
+		}
+	};
+
+	// As the built-in study: wait until Volume at Price data covers every bar.
+	if (Settings.UseUnderlying
+		&& (sc.VolumeAtPriceForBars == nullptr
+			|| static_cast<int>(sc.VolumeAtPriceForBars->GetNumberOfBars()) < sc.ArraySize))
+		return;
+
+	for (int Index = StartIndex; Index < sc.ArraySize; ++Index)
+	{
+		// Add completed bars before this one to the saved sums.
+		for (; r_NextIndex < Index; ++r_NextIndex)
+			RTHVWAP_AddBar(sc, Settings, r_NextIndex, Sums);
+		SaveSums();
+
+		// This bar, on a copy, so the last bar can change on the next update.
+		RTHVWAPSums BarSums = Sums;
+		const bool InRTH = RTHVWAP_AddBar(sc, Settings, Index, BarSums);
+
+		if (!InRTH)
+		{
+			if (HoldOutside && Index > 0)
+			{
+				Subgraph_VWAP[Index] = Subgraph_VWAP[Index - 1];
+				Array_StdDev[Index] = Array_StdDev[Index - 1];
+				for (int Band = 0; Band < NumBands; ++Band)
+				{
+					Subgraph_Top(Band)[Index] = Subgraph_Top(Band)[Index - 1];
+					Subgraph_Bottom(Band)[Index] = Subgraph_Bottom(Band)[Index - 1];
+				}
+			}
+			else
+				ClearBar(Index);
+			continue;
+		}
+
+		if (BarSums.Volume == 0)
+		{
+			ClearBar(Index);
+			continue;
+		}
+
+		const double VWAP = BarSums.PriceTimesVolume / BarSums.Volume;
+		Subgraph_VWAP[Index] = static_cast<float>(VWAP);
+
+		double BandDistance = 1.0;
+		switch (BandMethod)
+		{
+			case RTHVWAP_BANDS_FIXED_OFFSET:
+				BandDistance = 1.0;
+				break;
+
+			case RTHVWAP_BANDS_STANDARD_DEVIATION:
+				// As the built-in study: standard deviation of the VWAP line
+				// over the session's bars.
+				sc.StdDeviation(Subgraph_VWAP, Array_StdDev, Index, Index - BarSums.SessionStartIndex + 1);
+				BandDistance = Array_StdDev[Index];
+				break;
+
+			case RTHVWAP_BANDS_PERCENTAGE:
+				BandDistance = VWAP / 100.0;
+				break;
+
+			default:  // VWAP Variance
+				BandDistance = sqrt(BarSums.VarianceTimesVolume / BarSums.Volume);
+				break;
+		}
+
+		for (int Band = 0; Band < NumBands; ++Band)
+		{
+			const double Offset = Input_BandMultiplier(Band).GetDouble() * BandDistance;
+			Subgraph_Top(Band)[Index] = static_cast<float>(VWAP + Offset);
+			Subgraph_Bottom(Band)[Index] = static_cast<float>(VWAP - Offset);
+		}
+	}
+}
+}  // namespace study_RTHVWAP
