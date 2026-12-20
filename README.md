@@ -4,12 +4,12 @@ Free custom studies for Sierra Chart, shared as source code under the MIT licens
 
 | Study | Shows in Sierra as | What it does |
 |---|---|---|
-| [Risk Entry](#risk-entry) | Risk Entry | Source: [MishMashTraderRiskEntry.cpp](MishMashTraderRiskEntry.cpp). Study name in Sierra: **Risk Entry**, listed under **MishMashTrader Studies** in Add Custom Study. |
+| [Risk Entry](#risk-entry) | Risk Entry | A hotkey-driven trade entry: the size is set so that a stop beyond the most recent swing risks a fixed dollar amount, with up to 4 limit targets at R multiples. |
 | [VWAP Extensions](#vwap-extensions) | VWAP Extensions | Carries the previous period's VWAP and bands across the current period, and draws the current period's open, for Sierra Chart's built-in **Volume Weighted Average Price** study. |
 | [MTF VWAP Levels](#mtf-vwap-levels) | MTF VWAP Levels | Weekly, Monthly, Quarterly and Yearly VWAP levels on one chart, read from the other charts in the chartbook. One study on your trading chart replaces a stack of Study Subgraph overlays. |
 | [Daily MGI](#daily-mgi) | Daily MGI | Plots the day's market generated levels: overnight high and low, prior day high, low and close, initial balance, opening range, the open and the London open. |
 | [Anchored VbP](#anchored-vbp) | Anchored VbP | An anchored volume and delta profile, anchored by one of five methods and drawn at the right edge of the chart or in a Trade DOM column. |
-| [RTH VWAP](#rth-vwap) | RTH VWAP | Source: [MishMashTraderRTHVWAP.cpp](MishMashTraderRTHVWAP.cpp). Study name in Sierra: **RTH VWAP**, listed under **MishMashTrader Studies** in Add Custom Study. |
+| [RTH VWAP](#rth-vwap) | RTH VWAP | An RTH-only VWAP with standard deviation bands on a 24-hour (ETH) chart, so you don't need a second RTH chart. |
 
 ## Install
 
@@ -52,8 +52,6 @@ If you switch from Option A to Option B later, delete the single-study DLLs (for
 ---
 
 ## Risk Entry
-
-Source: [MishMashTraderRiskEntry.cpp](MishMashTraderRiskEntry.cpp). Study name in Sierra: **Risk Entry**, listed under **MishMashTrader Studies** in Add Custom Study.
 
 A hotkey-driven trade entry: the size is set so that a stop beyond the most recent swing risks a fixed dollar amount, with up to 4 limit targets at R multiples.
 
@@ -428,8 +426,6 @@ Every calculation method works on the DOM. The DOM's bars come from its own char
 ---
 
 ## RTH VWAP
-
-Source: [MishMashTraderRTHVWAP.cpp](MishMashTraderRTHVWAP.cpp). Study name in Sierra: **RTH VWAP**, listed under **MishMashTrader Studies** in Add Custom Study.
 
 An RTH-only VWAP with standard deviation bands on a 24-hour (ETH) chart, so you don't need a second RTH chart.
 

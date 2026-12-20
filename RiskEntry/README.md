@@ -1,7 +1,5 @@
 # Risk Entry
 
-Source: [MishMashTraderRiskEntry.cpp](MishMashTraderRiskEntry.cpp). Study name in Sierra: **Risk Entry**, listed under **MishMashTrader Studies** in Add Custom Study.
-
 A hotkey-driven trade entry: the size is set so that a stop beyond the most recent swing risks a fixed dollar amount, with up to 4 limit targets at R multiples.
 
 ## What it does

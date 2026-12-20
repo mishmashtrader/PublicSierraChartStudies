@@ -1,7 +1,5 @@
 # RTH VWAP
 
-Source: [MishMashTraderRTHVWAP.cpp](MishMashTraderRTHVWAP.cpp). Study name in Sierra: **RTH VWAP**, listed under **MishMashTrader Studies** in Add Custom Study.
-
 An RTH-only VWAP with standard deviation bands on a 24-hour (ETH) chart, so you don't need a second RTH chart.
 
 ## How it works
