@@ -2862,8 +2862,6 @@ namespace study_AnchoredVbP {
 //   Time Based        Day, RTH, Globex, the active session (RTH or Globex),
 //                     Week, Month or Quarter.
 //   Rolling Lookback  the last N trading days, including today.
-//   Subgraph          the last non-zero value of one or two study subgraphs,
-//                     re-anchoring on the next print.
 //   Manual Line       a vertical line the user drags to the anchor bar.
 //
 // Each row of the profile covers Ticks Per Bar ticks. In Volume mode the
@@ -2889,8 +2887,7 @@ enum VbPCalculationMethodEnum
 	VBP_METHOD_ROTATION = 0,
 	VBP_METHOD_TIME_BASED = 1,
 	VBP_METHOD_ROLLING_LOOKBACK = 2,
-	VBP_METHOD_SUBGRAPH = 3,
-	VBP_METHOD_MANUAL_LINE = 4
+	VBP_METHOD_MANUAL_LINE = 3
 };
 
 enum VbPTimePeriodEnum
@@ -2918,6 +2915,119 @@ enum VbPTextAlignmentEnum
 	VBP_TEXT_RIGHT = 2
 };
 
+enum VbPLegProfileEnum
+{
+	VBP_LEG_CURRENT = 0,
+	VBP_LEG_CURRENT_AND_PREVIOUS = 1,
+	VBP_LEG_PREVIOUS_ONLY = 2
+};
+
+// Input numbers. Each chart saves its inputs by number, so a number never
+// changes once given, and a new input takes a number above the highest. The
+// order the inputs are listed in is set separately, in
+// VBP_INPUT_DISPLAY_ORDER.
+enum VbPInputEnum
+{
+	VBP_IN_CALCULATION_METHOD = 0,
+	VBP_IN_ROTATION_SIZE = 1,
+	VBP_IN_SWING_MODE = 2,
+	VBP_IN_TIME_PERIOD = 3,
+	VBP_IN_GLOBEX_OPEN_TIME = 4,
+	VBP_IN_RTH_OPEN_TIME = 5,
+	VBP_IN_RTH_CLOSE_TIME = 6,
+	VBP_IN_LOOKBACK_DAYS = 7,
+	VBP_IN_DISPLAY_MODE = 11,
+	VBP_IN_TICKS_PER_BAR = 12,
+	VBP_IN_PROFILE_WIDTH = 13,
+	VBP_IN_POSITION_OFFSET = 14,
+	VBP_IN_SHOW_NUMBERS = 15,
+	VBP_IN_THRESHOLD = 16,
+	VBP_IN_VALUE_AREA_PERCENT = 17,
+	VBP_IN_FONT_SIZE = 18,
+	VBP_IN_TEXT_ALIGNMENT = 19,
+	VBP_IN_BOLD = 20,
+	VBP_IN_OUTLINE = 21,
+	VBP_IN_DOM_COLUMN = 22,
+	VBP_IN_VERTICAL_ADJUST = 23,
+	VBP_IN_FILL_SPACE_BARS = 24,
+	VBP_IN_OPACITY = 25,
+	VBP_IN_COLOR_BY_PERCENT_OF_POC = 26,
+	VBP_IN_LOW_VOLUME_COLOR = 27,
+	VBP_IN_HIGH_VOLUME_COLOR = 36,
+	VBP_IN_ANCHOR_DATE_TIME = 37,
+	VBP_IN_BOXED_DELTA = 38,
+	VBP_IN_ANCHOR_HEADER = 39,
+	VBP_IN_PROFILE_HEADER = 40,
+	VBP_IN_POSITION_HEADER = 41,
+	VBP_IN_BAR_STYLE_HEADER = 42,
+	VBP_IN_NUMBERS_HEADER = 43,
+	VBP_IN_POC_COLORS_HEADER = 44,
+	VBP_IN_VOLUME_TICKS_PER_BAR = 45,
+	VBP_IN_DELTA_SIDE_WIDTH = 46,
+	VBP_IN_VOLUME_SIDE_WIDTH = 47,
+	VBP_IN_SPLIT_HEADER = 48,
+	VBP_IN_ATR_MULTIPLE = 50,
+	VBP_IN_ATR_LENGTH = 51,
+	VBP_IN_LEG_PROFILE = 52,
+	VBP_IN_ROTATION_HEADER = 53,
+	VBP_IN_DELTA_HEADER = 54,
+	VBP_IN_SPLIT_GAP = 55
+};
+
+// The inputs as listed on the Settings and Inputs tab, grouped under their
+// header rows.
+const int VBP_INPUT_DISPLAY_ORDER[] =
+{
+	VBP_IN_ANCHOR_HEADER,
+	VBP_IN_CALCULATION_METHOD, VBP_IN_TIME_PERIOD, VBP_IN_GLOBEX_OPEN_TIME, VBP_IN_RTH_OPEN_TIME,
+	VBP_IN_RTH_CLOSE_TIME, VBP_IN_LOOKBACK_DAYS, VBP_IN_ANCHOR_DATE_TIME,
+
+	VBP_IN_ROTATION_HEADER,
+	VBP_IN_ROTATION_SIZE, VBP_IN_SWING_MODE, VBP_IN_ATR_MULTIPLE, VBP_IN_ATR_LENGTH, VBP_IN_LEG_PROFILE,
+
+	VBP_IN_PROFILE_HEADER,
+	VBP_IN_DISPLAY_MODE, VBP_IN_TICKS_PER_BAR, VBP_IN_VALUE_AREA_PERCENT,
+
+	VBP_IN_DELTA_HEADER,
+	VBP_IN_THRESHOLD, VBP_IN_BOXED_DELTA,
+
+	VBP_IN_SPLIT_HEADER,
+	VBP_IN_VOLUME_TICKS_PER_BAR, VBP_IN_DELTA_SIDE_WIDTH, VBP_IN_VOLUME_SIDE_WIDTH, VBP_IN_SPLIT_GAP,
+
+	VBP_IN_POSITION_HEADER,
+	VBP_IN_PROFILE_WIDTH, VBP_IN_POSITION_OFFSET, VBP_IN_FILL_SPACE_BARS, VBP_IN_DOM_COLUMN, VBP_IN_VERTICAL_ADJUST,
+
+	VBP_IN_BAR_STYLE_HEADER,
+	VBP_IN_OPACITY, VBP_IN_OUTLINE,
+
+	VBP_IN_NUMBERS_HEADER,
+	VBP_IN_SHOW_NUMBERS, VBP_IN_FONT_SIZE, VBP_IN_TEXT_ALIGNMENT, VBP_IN_BOLD,
+
+	VBP_IN_POC_COLORS_HEADER,
+	VBP_IN_COLOR_BY_PERCENT_OF_POC, VBP_IN_LOW_VOLUME_COLOR, VBP_IN_HIGH_VOLUME_COLOR,
+};
+
+// Subgraphs. The first three are the POC and value area lines; the rest only
+// hold colors and styles for the drawing.
+enum VbPSubgraphEnum
+{
+	VBP_SG_POC = 0,
+	VBP_SG_VAH = 1,
+	VBP_SG_VAL = 2,
+	VBP_SG_VOLUME_COLOR = 3,
+	VBP_SG_VALUE_AREA_COLOR = 4,
+	VBP_SG_POC_COLOR = 5,
+	VBP_SG_POSITIVE_DELTA_COLOR = 6,
+	VBP_SG_NEGATIVE_DELTA_COLOR = 7,
+	VBP_SG_THRESHOLD_COLOR = 8,
+	VBP_SG_TEXT_COLOR = 9,
+	VBP_SG_OUTLINE_COLOR = 10,
+	VBP_SG_ANCHOR_LINE = 11,
+	VBP_NUM_SUBGRAPHS = 12
+};
+
+const int VBP_NUM_LINE_SUBGRAPHS = 3;
+
 // Trade DOM General Purpose columns 1 to 5, in the order of the input list.
 const n_ACSIL::DOMColumnTypeEnum VBP_DOM_COLUMNS[5] =
 {
@@ -2929,87 +3039,12 @@ const n_ACSIL::DOMColumnTypeEnum VBP_DOM_COLUMNS[5] =
 };
 
 const int VBP_MAX_PIVOTS = 32;
-
 const int VBP_MAX_DAY_STARTS = 256;  // covers the 250 day lookback limit
-
-// The first input numbers, named so the helper functions below read them by
-// name. Input 10 is VBP_SUBGRAPH2_SWITCH_INPUT. Numbers are fixed, so saved
-// settings keep loading.
-const int VBP_IN_CALCULATION_METHOD = 0;
-const int VBP_IN_ROTATION_SIZE = 1;
-const int VBP_IN_SWING_MODE = 2;
-const int VBP_IN_TIME_PERIOD = 3;
-const int VBP_IN_GLOBEX_OPEN_TIME = 4;
-const int VBP_IN_RTH_OPEN_TIME = 5;
-const int VBP_IN_RTH_CLOSE_TIME = 6;
-const int VBP_IN_LOOKBACK_DAYS = 7;
-const int VBP_IN_ANCHOR_SUBGRAPH_1 = 8;
-const int VBP_IN_ANCHOR_SUBGRAPH_2 = 9;
-const int VBP_IN_DISPLAY_MODE = 11;
-const int VBP_IN_TICKS_PER_BAR = 12;
-const int VBP_IN_PROFILE_WIDTH = 13;
-const int VBP_IN_POSITION_OFFSET = 14;
-const int VBP_IN_SHOW_VOLUME = 15;
-const int VBP_IN_THRESHOLD = 16;
-const int VBP_IN_VALUE_AREA_PERCENT = 17;
-const int VBP_IN_FONT_SIZE = 18;
-const int VBP_IN_TEXT_ALIGNMENT = 19;
-const int VBP_IN_BOLD = 20;
-const int VBP_IN_OUTLINE = 21;
-const int VBP_IN_DOM_COLUMN = 22;
-const int VBP_IN_VERTICAL_ADJUST = 23;
-const int VBP_IN_FILL_SPACE_BARS = 24;
-const int VBP_IN_OPACITY = 25;
-const int VBP_IN_COLOR_BY_PERCENT_OF_POC = 26;
-
-const int VBP_NUM_POC_BANDS = 10;
-const int VBP_FIRST_POC_BAND_INPUT = 27;
-
-// Added after the Manual Line input, so saved settings keep their numbers.
-const int VBP_BOXED_DELTA_INPUT = VBP_FIRST_POC_BAND_INPUT + VBP_NUM_POC_BANDS + 1;
-
-// Section header rows in the inputs list. They hold no setting and come
-// after every real input, so adding them moved no input's number.
-const int VBP_FIRST_HEADER_INPUT = VBP_BOXED_DELTA_INPUT + 1;
-const int VBP_NUM_HEADERS = 6;
-
-const int VBP_VOLUME_TICKS_INPUT = VBP_FIRST_HEADER_INPUT + VBP_NUM_HEADERS;
-const int VBP_DELTA_SIDE_WIDTH_INPUT = VBP_VOLUME_TICKS_INPUT + 1;
-const int VBP_VOLUME_SIDE_WIDTH_INPUT = VBP_VOLUME_TICKS_INPUT + 2;
-const int VBP_SPLIT_HEADER_INPUT = VBP_VOLUME_TICKS_INPUT + 3;
-
-// Rotation scaled with volatility, added after the Split Mode inputs so
-// saved settings keep their numbers.
-const int VBP_ATR_SCALE_INPUT = VBP_SPLIT_HEADER_INPUT + 1;
-const int VBP_ATR_MULTIPLE_INPUT = VBP_SPLIT_HEADER_INPUT + 2;
-const int VBP_ATR_LENGTH_INPUT = VBP_SPLIT_HEADER_INPUT + 3;
-const int VBP_LEG_PROFILE_INPUT = VBP_SPLIT_HEADER_INPUT + 4;
-const int VBP_ROTATION_HEADER_INPUT = VBP_SPLIT_HEADER_INPUT + 5;
-const int VBP_DELTA_HEADER_INPUT = VBP_SPLIT_HEADER_INPUT + 6;
-const int VBP_SPLIT_GAP_INPUT = VBP_SPLIT_HEADER_INPUT + 7;
-
-// Volume Colors by % of POC fade from the first band's input (low) to the
-// last band's (high). The bands between are no longer listed.
-const int VBP_LOW_VOLUME_COLOR_INPUT = VBP_FIRST_POC_BAND_INPUT;
-const int VBP_HIGH_VOLUME_COLOR_INPUT = VBP_FIRST_POC_BAND_INPUT + VBP_NUM_POC_BANDS - 1;
-
-// Two switches were folded into other inputs: ATR scaling is now on when
-// the ATR Multiple is above 0, and the second anchor subgraph is used when
-// one is set. Their unlisted inputs record whether a chart saved before that
-// change has been converted (Yes = converted).
-const int VBP_ATR_SWITCH_INPUT = VBP_ATR_SCALE_INPUT;
-const int VBP_SUBGRAPH2_SWITCH_INPUT = 10;
-
-enum VbPLegProfileEnum
-{
-	VBP_LEG_CURRENT = 0,
-	VBP_LEG_CURRENT_AND_PREVIOUS = 1,
-	VBP_LEG_PREVIOUS_ONLY = 2
-};
 
 const int VBP_PREVIOUS_LEG_GAP = 10;  // pixels between the two profiles
 const int VBP_MAX_ATR_LENGTH = 240;
 
+const int VBP_PERSISTENT_POINTER_STATE = 1;
 const int VBP_PERSISTENT_INT_ANCHOR_LINE = 1;
 const int VBP_PERSISTENT_DOUBLE_ANCHOR_LINE_TIME = 1;
 
@@ -3077,9 +3112,6 @@ struct s_VbPAnchorState
 	int PeriodStartIndex = -1;
 	int DayStarts[VBP_MAX_DAY_STARTS] = {};
 	int NumDayStarts = 0;
-
-	// Subgraph
-	int LastPrintIndex = -1;
 };
 
 // One drawn row of the profile, already grouped by Ticks Per Bar.
@@ -3154,7 +3186,6 @@ struct s_VbPState
 		int Top;
 		double Value;
 		COLORREF Color;
-		bool RightOfAxis;  // a volume number in Split mode
 	};
 	std::vector<s_Label> Labels;
 
@@ -3343,7 +3374,7 @@ void VbP_ApplyRotationBar(SCStudyInterfaceRef sc, int BarIndex, s_VbPAnchorState
 	}
 }
 
-void VbP_ApplyAnchorBar(SCStudyInterfaceRef sc, int BarIndex, s_VbPAnchorState& State, const SCFloatArray& AnchorSubgraph1, const SCFloatArray& AnchorSubgraph2, double RotationSize)
+void VbP_ApplyAnchorBar(SCStudyInterfaceRef sc, int BarIndex, s_VbPAnchorState& State, double RotationSize)
 {
 	switch (sc.Input[VBP_IN_CALCULATION_METHOD].GetIndex())
 	{
@@ -3380,17 +3411,6 @@ void VbP_ApplyAnchorBar(SCStudyInterfaceRef sc, int BarIndex, s_VbPAnchorState& 
 
 		State.PreviousKey = Key;
 		State.HasPreviousKey = true;
-		break;
-	}
-
-	case VBP_METHOD_SUBGRAPH:
-	{
-		const bool Print1 = BarIndex < AnchorSubgraph1.GetArraySize() && AnchorSubgraph1[BarIndex] != 0;
-		const bool Print2 = BarIndex < AnchorSubgraph2.GetArraySize() && AnchorSubgraph2[BarIndex] != 0;
-
-		if (Print1 || Print2)
-			State.LastPrintIndex = BarIndex;
-
 		break;
 	}
 	}
@@ -3465,7 +3485,7 @@ double VbP_AtrRotation(SCStudyInterfaceRef sc, const s_VbPAtrState& a, int Lengt
 {
 	const double MinimumSize = sc.Input[VBP_IN_ROTATION_SIZE].GetDouble();
 	const double Atr = static_cast<double>(a.TrueRangeSum) / Length * sc.TickSize;
-	const double Scaled = sc.Input[VBP_ATR_MULTIPLE_INPUT].GetDouble() * Atr;
+	const double Scaled = sc.Input[VBP_IN_ATR_MULTIPLE].GetDouble() * Atr;
 	return Scaled > MinimumSize ? Scaled : MinimumSize;
 }
 
@@ -3473,7 +3493,7 @@ double VbP_AtrRotation(SCStudyInterfaceRef sc, const s_VbPAtrState& a, int Lengt
 // size of each bar as its first trade comes in. Each trade is read once.
 void VbP_UpdateAtr(SCStudyInterfaceRef sc, s_VbPAtrState& a)
 {
-	int Length = sc.Input[VBP_ATR_LENGTH_INPUT].GetInt();
+	int Length = sc.Input[VBP_IN_ATR_LENGTH].GetInt();
 	if (Length < 1)
 		Length = 1;
 	if (Length > VBP_MAX_ATR_LENGTH)
@@ -3538,7 +3558,8 @@ void VbP_UpdateAtr(SCStudyInterfaceRef sc, s_VbPAtrState& a)
 	}
 }
 
-// Returns the anchor bar index, or -1 if there is no profile yet.
+// Returns the anchor bar index, or -1 if there is no profile yet. Manual
+// Line's anchor comes from its line instead (VbP_UpdateAnchorLine).
 int VbP_GetAnchorIndex(SCStudyInterfaceRef sc, const s_VbPAnchorState& State)
 {
 	switch (sc.Input[VBP_IN_CALCULATION_METHOD].GetIndex())
@@ -3571,9 +3592,6 @@ int VbP_GetAnchorIndex(SCStudyInterfaceRef sc, const s_VbPAnchorState& State)
 
 		return State.DayStarts[State.NumDayStarts - NumDays];
 	}
-
-	case VBP_METHOD_SUBGRAPH:
-		return State.LastPrintIndex;
 	}
 
 	return -1;
@@ -3656,12 +3674,10 @@ bool VbP_BuildRows(SCStudyInterfaceRef sc, const s_VbPProfile& Profile, int Tick
 	// them, which lines the rows up with how other delta profiles group price.
 	const int RowShift = TicksPerRow / 2;
 
+	// Floor division, so negative prices group correctly.
 	auto RowOfTick = [TicksPerRow, RowShift](int Tick)
 	{
-		Tick += RowShift;
-
-		// Floor division, so negative prices group correctly.
-		return (Tick >= 0) ? Tick / TicksPerRow : -((-Tick + TicksPerRow - 1) / TicksPerRow);
+		return static_cast<int>(VbP_FloorDiv(Tick + RowShift, TicksPerRow));
 	};
 
 	const int FirstRow = RowOfTick(Profile.LowTick + FirstLevel);
@@ -3741,6 +3757,21 @@ bool VbP_BuildRows(SCStudyInterfaceRef sc, const s_VbPProfile& Profile, int Tick
 }
 
 /*==========================================================================*/
+// The Trade DOM column chosen in Trade DOM: Draw in Column, as its left and
+// right pixel. False when the input is Off, the chart isn't a Trade DOM, or
+// the column isn't on the DOM.
+bool VbP_GetDOMColumn(SCStudyInterfaceRef sc, int& r_Left, int& r_Right)
+{
+	const int DOMColumn = sc.Input[VBP_IN_DOM_COLUMN].GetIndex();
+
+	if (DOMColumn <= 0 || DOMColumn > 5 || !sc.IsTradingDOMMode())
+		return false;
+
+	r_Left = sc.GetDOMColumnLeftCoordinate(VBP_DOM_COLUMNS[DOMColumn - 1]);
+	r_Right = sc.GetDOMColumnRightCoordinate(VBP_DOM_COLUMNS[DOMColumn - 1]);
+	return r_Right - r_Left > 2;
+}
+
 n_ACSIL::s_GraphicsColor VbP_Color(COLORREF Color)
 {
 	n_ACSIL::s_GraphicsColor GraphicsColor;
@@ -3770,19 +3801,18 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 	const int VolumeTicks = SeparateVolumeRows ? SplitVolumeTicks : TicksPerRow;
 	const int ProfileWidth = sc.Input[VBP_IN_PROFILE_WIDTH].GetInt();
 	const int PositionOffset = sc.Input[VBP_IN_POSITION_OFFSET].GetInt();
-	const bool ShowVolume = sc.Input[VBP_IN_SHOW_VOLUME].GetYesNo() != 0;
+	const bool ShowNumbers = sc.Input[VBP_IN_SHOW_NUMBERS].GetYesNo() != 0;
 	const double Threshold = sc.Input[VBP_IN_THRESHOLD].GetDouble();
 	const int FontSize = sc.Input[VBP_IN_FONT_SIZE].GetInt();
 	const int TextAlignment = sc.Input[VBP_IN_TEXT_ALIGNMENT].GetIndex();
 	const bool Bold = sc.Input[VBP_IN_BOLD].GetYesNo() != 0;
 	const bool Outline = sc.Input[VBP_IN_OUTLINE].GetYesNo() != 0;
-	const bool BoxedDeltaBars = sc.Input[VBP_BOXED_DELTA_INPUT].GetYesNo() != 0;
-	const int DOMColumn = sc.Input[VBP_IN_DOM_COLUMN].GetIndex();
+	const bool BoxedDeltaBars = sc.Input[VBP_IN_BOXED_DELTA].GetYesNo() != 0;
 	const int VerticalAdjust = sc.Input[VBP_IN_VERTICAL_ADJUST].GetInt();
 	const int OpacityPercent = sc.Input[VBP_IN_OPACITY].GetInt();
 	const bool ColorByPercentOfPOC = sc.Input[VBP_IN_COLOR_BY_PERCENT_OF_POC].GetYesNo() != 0;
-	const COLORREF LowVolumeColor = sc.Input[VBP_LOW_VOLUME_COLOR_INPUT].GetColor();
-	const COLORREF HighVolumeColor = sc.Input[VBP_HIGH_VOLUME_COLOR_INPUT].GetColor();
+	const COLORREF LowVolumeColor = sc.Input[VBP_IN_LOW_VOLUME_COLOR].GetColor();
+	const COLORREF HighVolumeColor = sc.Input[VBP_IN_HIGH_VOLUME_COLOR].GetColor();
 
 	// Sierra draws with plain Windows GDI, which has no alpha. Below 100% the
 	// bars are dimmed to that percentage and merged (bitwise OR) with what is
@@ -3823,11 +3853,11 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 
 	if (SplitMode)
 	{
-		const int DeltaSideInput = sc.Input[VBP_DELTA_SIDE_WIDTH_INPUT].GetInt();
-		const int VolumeSideInput = sc.Input[VBP_VOLUME_SIDE_WIDTH_INPUT].GetInt();
+		const int DeltaSideInput = sc.Input[VBP_IN_DELTA_SIDE_WIDTH].GetInt();
+		const int VolumeSideInput = sc.Input[VBP_IN_VOLUME_SIDE_WIDTH].GetInt();
 		DeltaWidth = DeltaSideInput > 0 ? DeltaSideInput : ProfileWidth / 2;
 		VolumeWidth = VolumeSideInput > 0 ? VolumeSideInput : ProfileWidth - ProfileWidth / 2;
-		Gap = sc.Input[VBP_SPLIT_GAP_INPUT].GetInt();
+		Gap = sc.Input[VBP_IN_SPLIT_GAP].GetInt();
 		if (Gap < 0)
 			Gap = 0;
 		Width = DeltaWidth + Gap + VolumeWidth;
@@ -3835,32 +3865,27 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 
 	// On a Trade DOM, fill the chosen General Purpose column instead. If the
 	// column isn't on the DOM, draw at the chart's right edge as usual.
-	if (AllowDOMColumn && DOMColumn > 0 && DOMColumn <= 5 && sc.IsTradingDOMMode())
+	int ColumnLeft = 0, ColumnRight = 0;
+	if (AllowDOMColumn && VbP_GetDOMColumn(sc, ColumnLeft, ColumnRight))
 	{
-		const int ColumnLeft = sc.GetDOMColumnLeftCoordinate(VBP_DOM_COLUMNS[DOMColumn - 1]);
-		const int ColumnRight = sc.GetDOMColumnRightCoordinate(VBP_DOM_COLUMNS[DOMColumn - 1]);
+		Right = ColumnRight - 1;
+		const int ColumnWidth = ColumnRight - ColumnLeft - 2;
 
-		if (ColumnRight - ColumnLeft > 2)
+		// The two sides keep their proportions in the column, and the gap
+		// keeps its pixels.
+		if (SplitMode && Width > Gap)
 		{
-			Right = ColumnRight - 1;
-			const int ColumnWidth = ColumnRight - ColumnLeft - 2;
+			if (Gap > ColumnWidth / 2)
+				Gap = ColumnWidth / 2;
 
-			// The two sides keep their proportions in the column, and the
-			// gap keeps its pixels.
-			if (SplitMode && Width > Gap)
-			{
-				if (Gap > ColumnWidth / 2)
-					Gap = ColumnWidth / 2;
-
-				const int SidesWidth = ColumnWidth - Gap;
-				DeltaWidth = DeltaWidth * SidesWidth / (DeltaWidth + VolumeWidth);
-				VolumeWidth = SidesWidth - DeltaWidth;
-			}
-			else
-				DeltaWidth = VolumeWidth = ColumnWidth;
-
-			Width = ColumnWidth;
+			const int SidesWidth = ColumnWidth - Gap;
+			DeltaWidth = DeltaWidth * SidesWidth / (DeltaWidth + VolumeWidth);
+			VolumeWidth = SidesWidth - DeltaWidth;
 		}
+		else
+			DeltaWidth = VolumeWidth = ColumnWidth;
+
+		Width = ColumnWidth;
 	}
 
 	const int Left = Right - Width;
@@ -3889,7 +3914,6 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 
 	double MaxVolume = 0, MaxVolumeAll = 0;
 	double MaxDelta = 0, MaxDeltaAll = 0;
-	double POCVolume = 0;
 	for (const s_VbPRow& Row : VolumeRowSet)
 	{
 		if (Row.Volume > MaxVolumeAll)
@@ -3897,7 +3921,7 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 		if (Row.Volume > MaxVolume && IsVisible(Row, VolumeTicks))
 			MaxVolume = Row.Volume;
 	}
-	POCVolume = MaxVolumeAll;
+	const double POCVolume = MaxVolumeAll;
 
 	for (const s_VbPRow& Row : DeltaRows)
 	{
@@ -3942,12 +3966,11 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 	Font.m_Weight = Bold ? FW_BOLD : FW_NORMAL;
 
 	// Text is anchored at a point on the row's middle, so each row's number
-	// stays on its own row. In Split mode delta numbers sit right-aligned
-	// against the centre line and volume numbers left-aligned against it.
+	// stays on its own row. In Split mode only delta rows get numbers, which
+	// sit right-aligned against the centre line.
 	int TextHeight = 0;
 	int TextX = Right - 2;
 	unsigned int TextAlign = TA_RIGHT | TA_TOP | TA_NOUPDATECP;
-	const unsigned int RightOfAxisTextAlign = TA_LEFT | TA_TOP | TA_NOUPDATECP;
 
 	if (SplitMode)
 		TextX = Axis - 2;
@@ -3962,7 +3985,7 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 		TextAlign = TA_CENTER | TA_TOP | TA_NOUPDATECP;
 	}
 
-	if (ShowVolume)
+	if (ShowNumbers)
 	{
 		sc.Graphics.SetTextFont(Font);
 		sc.Graphics.SetBackgroundMode(TRANSPARENT);
@@ -3991,8 +4014,8 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 		HasPen = true;
 	};
 
-	const COLORREF OutlineColor = sc.Subgraph[10].PrimaryColor & 0xFFFFFF;
-	const COLORREF TextColor = sc.Subgraph[9].PrimaryColor & 0xFFFFFF;
+	const COLORREF OutlineColor = sc.Subgraph[VBP_SG_OUTLINE_COLOR].PrimaryColor & 0xFFFFFF;
+	const COLORREF TextColor = sc.Subgraph[VBP_SG_TEXT_COLOR].PrimaryColor & 0xFFFFFF;
 
 	// One bar from BarLeft up to, not including, BarRight.
 	auto DrawBar = [&](int BarLeft, int BarRight, int Top, int Bottom, COLORREF Color, bool Boxed)
@@ -4070,6 +4093,8 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 
 	// Rows run from the lowest price up, so up the screen. Rows below the
 	// region are skipped and the loop stops at the first row above it.
+	const bool WantLabels = ShowNumbers && TextHeight > 0;
+
 	auto DrawRows = [&](const std::vector<s_VbPRow>& RowSet, int RowTicks, bool DrawVolume, bool DrawDelta)
 	{
 		if (RowSet.empty())
@@ -4102,7 +4127,6 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 			// Centred on its own row. On rows shorter than the text, numbers
 			// overlap their neighbours rather than drifting off their bars.
 			const int LabelTop = (RowTop + RowBottom - TextHeight) / 2;
-			const bool WantLabels = ShowVolume && TextHeight > 0;
 
 			if (DrawVolume && Row.Volume > 0)
 			{
@@ -4127,11 +4151,11 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 						static_cast<int>(GetBValue(LowVolumeColor) + (GetBValue(HighVolumeColor) - GetBValue(LowVolumeColor)) * Fraction + 0.5));
 				}
 				else if (Row.IsPOC)
-					Color = sc.Subgraph[5].PrimaryColor;
+					Color = sc.Subgraph[VBP_SG_POC_COLOR].PrimaryColor;
 				else if (Row.InValueArea)
-					Color = sc.Subgraph[4].PrimaryColor;
+					Color = sc.Subgraph[VBP_SG_VALUE_AREA_COLOR].PrimaryColor;
 				else
-					Color = sc.Subgraph[3].PrimaryColor;
+					Color = sc.Subgraph[VBP_SG_VOLUME_COLOR].PrimaryColor;
 
 				Color &= 0xFFFFFF;
 
@@ -4145,7 +4169,7 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 
 				// In Split mode only the delta side gets numbers.
 				if (WantLabels && !SplitMode)
-					p_State->Labels.push_back({LabelTop, Row.Volume, TintedTextColor(Color), false});
+					p_State->Labels.push_back({LabelTop, Row.Volume, TintedTextColor(Color)});
 			}
 
 			if (DrawDelta && Row.Delta != 0)
@@ -4158,13 +4182,13 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 				// Delta rows under the threshold are grey and get no number.
 				const bool BelowThreshold = Threshold > 0 && AbsDelta < Threshold;
 
+				const int DeltaColorSubgraph = Row.Delta > 0 ? VBP_SG_POSITIVE_DELTA_COLOR : VBP_SG_NEGATIVE_DELTA_COLOR;
+
 				COLORREF Color;
 				if (BelowThreshold)
-					Color = sc.Subgraph[8].PrimaryColor;
-				else if (Row.Delta > 0)
-					Color = sc.Subgraph[6].PrimaryColor;
+					Color = sc.Subgraph[VBP_SG_THRESHOLD_COLOR].PrimaryColor;
 				else
-					Color = sc.Subgraph[7].PrimaryColor;
+					Color = sc.Subgraph[DeltaColorSubgraph].PrimaryColor;
 
 				Color &= 0xFFFFFF;
 
@@ -4173,19 +4197,17 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 				const bool Boxed = BoxedDeltaBars && !BelowThreshold && Bottom - Top >= 3 && Length >= 3;
 
 				if (Length > 0)
-				{
 					DrawBar(Axis - Length, Axis, Top, Bottom, Color, Boxed);
-				}
 
 				if (WantLabels && !BelowThreshold)
 				{
 					// The second color of the delta color subgraph, or the tinted
 					// Text Color if that was left at black.
-					COLORREF LabelColor = sc.Subgraph[Row.Delta > 0 ? 6 : 7].SecondaryColor & 0xFFFFFF;
+					COLORREF LabelColor = sc.Subgraph[DeltaColorSubgraph].SecondaryColor & 0xFFFFFF;
 					if (LabelColor == 0)
 						LabelColor = TintedTextColor(Color);
 
-					p_State->Labels.push_back({LabelTop, Row.Delta, LabelColor, false});
+					p_State->Labels.push_back({LabelTop, Row.Delta, LabelColor});
 				}
 			}
 		}
@@ -4203,7 +4225,6 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 
 	COLORREF CurrentTextColor = 0;
 	bool HasTextColor = false;
-	bool RightOfAxisAlignSet = false;
 
 	for (const auto& Label : p_State->Labels)
 	{
@@ -4217,15 +4238,9 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 			HasTextColor = true;
 		}
 
-		if (Label.RightOfAxis != RightOfAxisAlignSet)
-		{
-			sc.Graphics.SetTextAlign(Label.RightOfAxis ? RightOfAxisTextAlign : TextAlign);
-			RightOfAxisAlignSet = Label.RightOfAxis;
-		}
-
 		SCString Text;
 		Text.Format("%.0f", Label.Value);
-		sc.Graphics.DrawTextAt(Text, Label.RightOfAxis ? VolumeStart + 2 : TextX, Label.Top);
+		sc.Graphics.DrawTextAt(Text, TextX, Label.Top);
 	}
 
 	if (Translucent)
@@ -4234,7 +4249,7 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 		sc.Graphics.ResetBrush();
 	if (HasPen)
 		sc.Graphics.ResetPen();
-	if (ShowVolume)
+	if (ShowNumbers)
 	{
 		sc.Graphics.ResetTextFont();
 		sc.Graphics.ResetTextColor();
@@ -4250,7 +4265,7 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 // the previous leg takes the current profile's place.
 void VbP_DrawProfile(HWND WindowHandle, HDC DeviceContext, SCStudyInterfaceRef sc)
 {
-	s_VbPState* p_State = static_cast<s_VbPState*>(sc.GetPersistentPointer(1));
+	s_VbPState* p_State = static_cast<s_VbPState*>(sc.GetPersistentPointer(VBP_PERSISTENT_POINTER_STATE));
 
 	if (p_State == nullptr || sc.TickSize <= 0)
 		return;
@@ -4263,9 +4278,8 @@ void VbP_DrawProfile(HWND WindowHandle, HDC DeviceContext, SCStudyInterfaceRef s
 	}
 
 	// A Trade DOM column holds one profile, the current one.
-	const int DOMColumn = sc.Input[VBP_IN_DOM_COLUMN].GetIndex();
-	const bool InDOMColumn = DOMColumn > 0 && DOMColumn <= 5 && sc.IsTradingDOMMode()
-		&& sc.GetDOMColumnRightCoordinate(VBP_DOM_COLUMNS[DOMColumn - 1]) - sc.GetDOMColumnLeftCoordinate(VBP_DOM_COLUMNS[DOMColumn - 1]) > 2;
+	int ColumnLeft = 0, ColumnRight = 0;
+	const bool InDOMColumn = VbP_GetDOMColumn(sc, ColumnLeft, ColumnRight);
 
 	// The previous leg takes the usual spot and the current leg sits just to
 	// its left.
@@ -4376,56 +4390,38 @@ int VbP_UpdateAnchorLine(SCStudyInterfaceRef sc, SCInputRef Input_AnchorDateTime
 }
 
 /*==========================================================================*/
+// A header row in the inputs list: a name and no setting.
+void VbP_SetHeaderInput(SCInputRef Input, const char* Name)
+{
+	Input.Name = Name;
+	Input.SetCustomInputStrings(" ");
+	Input.SetCustomInputIndex(0);
+}
+
+/*==========================================================================*/
 SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 {
-	SCSubgraphRef Subgraph_POC = sc.Subgraph[0];
-	SCSubgraphRef Subgraph_VAH = sc.Subgraph[1];
-	SCSubgraphRef Subgraph_VAL = sc.Subgraph[2];
-	SCSubgraphRef Subgraph_VolumeColor = sc.Subgraph[3];
-	SCSubgraphRef Subgraph_ValueAreaColor = sc.Subgraph[4];
-	SCSubgraphRef Subgraph_POCColor = sc.Subgraph[5];
-	SCSubgraphRef Subgraph_PositiveDeltaColor = sc.Subgraph[6];
-	SCSubgraphRef Subgraph_NegativeDeltaColor = sc.Subgraph[7];
-	SCSubgraphRef Subgraph_ThresholdColor = sc.Subgraph[8];
-	SCSubgraphRef Subgraph_TextColor = sc.Subgraph[9];
-	SCSubgraphRef Subgraph_OutlineColor = sc.Subgraph[10];
-	SCSubgraphRef Subgraph_AnchorLine = sc.Subgraph[11];
-
-	const int NUM_LINE_SUBGRAPHS = 3;
-	const int NUM_SUBGRAPHS = 12;
+	SCSubgraphRef Subgraph_POC = sc.Subgraph[VBP_SG_POC];
+	SCSubgraphRef Subgraph_VAH = sc.Subgraph[VBP_SG_VAH];
+	SCSubgraphRef Subgraph_VAL = sc.Subgraph[VBP_SG_VAL];
+	SCSubgraphRef Subgraph_AnchorLine = sc.Subgraph[VBP_SG_ANCHOR_LINE];
 
 	SCInputRef Input_CalculationMethod = sc.Input[VBP_IN_CALCULATION_METHOD];
 	SCInputRef Input_RotationSize = sc.Input[VBP_IN_ROTATION_SIZE];
 	SCInputRef Input_SwingMode = sc.Input[VBP_IN_SWING_MODE];
-	SCInputRef Input_TimePeriod = sc.Input[VBP_IN_TIME_PERIOD];
-	SCInputRef Input_GlobexOpenTime = sc.Input[VBP_IN_GLOBEX_OPEN_TIME];
-	SCInputRef Input_RTHOpenTime = sc.Input[VBP_IN_RTH_OPEN_TIME];
-	SCInputRef Input_RTHCloseTime = sc.Input[VBP_IN_RTH_CLOSE_TIME];
-	SCInputRef Input_LookbackDays = sc.Input[VBP_IN_LOOKBACK_DAYS];
-	SCInputRef Input_AnchorSubgraph1 = sc.Input[VBP_IN_ANCHOR_SUBGRAPH_1];
-	SCInputRef Input_AnchorSubgraph2 = sc.Input[VBP_IN_ANCHOR_SUBGRAPH_2];
 	SCInputRef Input_DisplayMode = sc.Input[VBP_IN_DISPLAY_MODE];
 	SCInputRef Input_TicksPerBar = sc.Input[VBP_IN_TICKS_PER_BAR];
-	SCInputRef Input_ProfileWidth = sc.Input[VBP_IN_PROFILE_WIDTH];
-	SCInputRef Input_PositionOffset = sc.Input[VBP_IN_POSITION_OFFSET];
-	SCInputRef Input_ShowVolume = sc.Input[VBP_IN_SHOW_VOLUME];
-	SCInputRef Input_Threshold = sc.Input[VBP_IN_THRESHOLD];
 	SCInputRef Input_ValueAreaPercent = sc.Input[VBP_IN_VALUE_AREA_PERCENT];
-	SCInputRef Input_FontSize = sc.Input[VBP_IN_FONT_SIZE];
-	SCInputRef Input_TextAlignment = sc.Input[VBP_IN_TEXT_ALIGNMENT];
-	SCInputRef Input_Bold = sc.Input[VBP_IN_BOLD];
-	SCInputRef Input_Outline = sc.Input[VBP_IN_OUTLINE];
-	SCInputRef Input_DOMColumn = sc.Input[VBP_IN_DOM_COLUMN];
-	SCInputRef Input_VerticalAdjust = sc.Input[VBP_IN_VERTICAL_ADJUST];
 	SCInputRef Input_FillSpaceBars = sc.Input[VBP_IN_FILL_SPACE_BARS];
-	SCInputRef Input_Opacity = sc.Input[VBP_IN_OPACITY];
-	SCInputRef Input_ColorByPercentOfPOC = sc.Input[VBP_IN_COLOR_BY_PERCENT_OF_POC];
-	SCInputRef Input_AnchorDateTime = sc.Input[VBP_FIRST_POC_BAND_INPUT + VBP_NUM_POC_BANDS];
+	SCInputRef Input_AnchorDateTime = sc.Input[VBP_IN_ANCHOR_DATE_TIME];
+	SCInputRef Input_VolumeTicksPerBar = sc.Input[VBP_IN_VOLUME_TICKS_PER_BAR];
+	SCInputRef Input_AtrMultiple = sc.Input[VBP_IN_ATR_MULTIPLE];
+	SCInputRef Input_LegProfile = sc.Input[VBP_IN_LEG_PROFILE];
 
 	if (sc.SetDefaults)
 	{
 		sc.GraphName = "Anchored VbP";
-		sc.StudyDescription = "Anchored volume or delta profile at the right edge of the chart. Anchors to rotations, sessions and periods, a rolling lookback, or the last print of a study subgraph.";
+		sc.StudyDescription = "Anchored volume or delta profile at the right edge of the chart. Anchors to rotations, sessions and periods, a rolling lookback, or a draggable line.";
 
 		sc.AutoLoop = 0;
 		sc.GraphRegion = 0;
@@ -4436,69 +4432,97 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 		sc.DrawStudyUnderneathMainPriceGraph = 0;
 		sc.ValueFormat = VALUEFORMAT_INHERITED;
 
+		// Subgraphs
+
 		Subgraph_POC.Name = "POC";
-		Subgraph_POC.DrawStyle = DRAWSTYLE_IGNORE;
 		Subgraph_POC.PrimaryColor = RGB(255, 215, 0);
-		Subgraph_POC.LineWidth = 1;
 
 		Subgraph_VAH.Name = "VAH";
-		Subgraph_VAH.DrawStyle = DRAWSTYLE_IGNORE;
 		Subgraph_VAH.PrimaryColor = RGB(160, 160, 160);
-		Subgraph_VAH.LineWidth = 1;
 
 		Subgraph_VAL.Name = "VAL";
-		Subgraph_VAL.DrawStyle = DRAWSTYLE_IGNORE;
 		Subgraph_VAL.PrimaryColor = RGB(160, 160, 160);
-		Subgraph_VAL.LineWidth = 1;
+
+		for (int SubgraphIndex = 0; SubgraphIndex < VBP_NUM_LINE_SUBGRAPHS; ++SubgraphIndex)
+			sc.Subgraph[SubgraphIndex].LineWidth = 1;
 
 		// The remaining subgraphs only hold profile colors.
-		Subgraph_VolumeColor.Name = "Profile: Volume Color";
-		Subgraph_VolumeColor.PrimaryColor = RGB(90, 90, 110);
+		sc.Subgraph[VBP_SG_VOLUME_COLOR].Name = "Profile: Volume Color";
+		sc.Subgraph[VBP_SG_VOLUME_COLOR].PrimaryColor = RGB(90, 90, 110);
 
-		Subgraph_ValueAreaColor.Name = "Profile: Value Area Color";
-		Subgraph_ValueAreaColor.PrimaryColor = RGB(110, 130, 170);
+		sc.Subgraph[VBP_SG_VALUE_AREA_COLOR].Name = "Profile: Value Area Color";
+		sc.Subgraph[VBP_SG_VALUE_AREA_COLOR].PrimaryColor = RGB(110, 130, 170);
 
-		Subgraph_POCColor.Name = "Profile: POC Color";
-		Subgraph_POCColor.PrimaryColor = RGB(255, 215, 0);
+		sc.Subgraph[VBP_SG_POC_COLOR].Name = "Profile: POC Color";
+		sc.Subgraph[VBP_SG_POC_COLOR].PrimaryColor = RGB(255, 215, 0);
 
+		// The second color of each delta color is the text color for
+		// numbers on those bars.
+		SCSubgraphRef Subgraph_PositiveDeltaColor = sc.Subgraph[VBP_SG_POSITIVE_DELTA_COLOR];
 		Subgraph_PositiveDeltaColor.Name = "Profile: Positive Delta Color";
 		Subgraph_PositiveDeltaColor.PrimaryColor = RGB(0, 86, 128);
-		Subgraph_PositiveDeltaColor.SecondaryColor = RGB(128, 214, 255);  // text
+		Subgraph_PositiveDeltaColor.SecondaryColor = RGB(128, 214, 255);
 		Subgraph_PositiveDeltaColor.SecondaryColorUsed = 1;
 
+		SCSubgraphRef Subgraph_NegativeDeltaColor = sc.Subgraph[VBP_SG_NEGATIVE_DELTA_COLOR];
 		Subgraph_NegativeDeltaColor.Name = "Profile: Negative Delta Color";
 		Subgraph_NegativeDeltaColor.PrimaryColor = RGB(128, 64, 64);
-		Subgraph_NegativeDeltaColor.SecondaryColor = RGB(226, 199, 199);  // text
+		Subgraph_NegativeDeltaColor.SecondaryColor = RGB(226, 199, 199);
 		Subgraph_NegativeDeltaColor.SecondaryColorUsed = 1;
 
-		Subgraph_ThresholdColor.Name = "Profile: Below Threshold Color";
-		Subgraph_ThresholdColor.PrimaryColor = RGB(110, 110, 110);
+		sc.Subgraph[VBP_SG_THRESHOLD_COLOR].Name = "Profile: Below Threshold Color";
+		sc.Subgraph[VBP_SG_THRESHOLD_COLOR].PrimaryColor = RGB(110, 110, 110);
 
-		Subgraph_TextColor.Name = "Profile: Text Color";
-		Subgraph_TextColor.PrimaryColor = RGB(255, 255, 255);
+		sc.Subgraph[VBP_SG_TEXT_COLOR].Name = "Profile: Text Color";
+		sc.Subgraph[VBP_SG_TEXT_COLOR].PrimaryColor = RGB(255, 255, 255);
 
-		Subgraph_OutlineColor.Name = "Profile: Outline Color";
-		Subgraph_OutlineColor.PrimaryColor = RGB(30, 30, 30);
+		sc.Subgraph[VBP_SG_OUTLINE_COLOR].Name = "Profile: Outline Color";
+		sc.Subgraph[VBP_SG_OUTLINE_COLOR].PrimaryColor = RGB(30, 30, 30);
 
 		Subgraph_AnchorLine.Name = "Manual Line: Anchor Line";
 		Subgraph_AnchorLine.PrimaryColor = RGB(110, 110, 120);
 		Subgraph_AnchorLine.LineWidth = 1;
 		Subgraph_AnchorLine.LineStyle = LINESTYLE_DOT;
 
-		for (int SubgraphIndex = 0; SubgraphIndex < NUM_SUBGRAPHS; ++SubgraphIndex)
+		// Every subgraph starts hidden. The color subgraphs also stay out of
+		// the chart's value windows.
+		for (int SubgraphIndex = 0; SubgraphIndex < VBP_NUM_SUBGRAPHS; ++SubgraphIndex)
 		{
+			sc.Subgraph[SubgraphIndex].DrawStyle = DRAWSTYLE_IGNORE;
 			sc.Subgraph[SubgraphIndex].DrawZeros = false;
 
-			if (SubgraphIndex >= NUM_LINE_SUBGRAPHS)
-			{
-				sc.Subgraph[SubgraphIndex].DrawStyle = DRAWSTYLE_IGNORE;
+			if (SubgraphIndex >= VBP_NUM_LINE_SUBGRAPHS)
 				sc.Subgraph[SubgraphIndex].DisplayNameValueInWindowsFlags = 0;
-			}
 		}
 
+		// Anchor
+
 		Input_CalculationMethod.Name = "Calculation Method";
-		Input_CalculationMethod.SetCustomInputStrings("Rotation;Time Based;Rolling Lookback;Subgraph;Manual Line");
+		Input_CalculationMethod.SetCustomInputStrings("Rotation;Time Based;Rolling Lookback;Manual Line");
 		Input_CalculationMethod.SetCustomInputIndex(VBP_METHOD_ROTATION);
+
+		sc.Input[VBP_IN_TIME_PERIOD].Name = "Time Based: Period";
+		sc.Input[VBP_IN_TIME_PERIOD].SetCustomInputStrings("Day (Globex + RTH);RTH;Globex;Active Session (RTH or Globex);Week;Month;Quarter");
+		sc.Input[VBP_IN_TIME_PERIOD].SetCustomInputIndex(VBP_PERIOD_ACTIVE_SESSION);
+
+		sc.Input[VBP_IN_GLOBEX_OPEN_TIME].Name = "Globex Open Time (Chart Time Zone)";
+		sc.Input[VBP_IN_GLOBEX_OPEN_TIME].SetTime(18 * SECONDS_PER_HOUR);
+
+		sc.Input[VBP_IN_RTH_OPEN_TIME].Name = "RTH Open Time (Chart Time Zone)";
+		sc.Input[VBP_IN_RTH_OPEN_TIME].SetTime(9 * SECONDS_PER_HOUR + 30 * SECONDS_PER_MINUTE);
+
+		sc.Input[VBP_IN_RTH_CLOSE_TIME].Name = "RTH Close Time (Chart Time Zone)";
+		sc.Input[VBP_IN_RTH_CLOSE_TIME].SetTime(16 * SECONDS_PER_HOUR);
+
+		sc.Input[VBP_IN_LOOKBACK_DAYS].Name = "Rolling Lookback: Trading Days";
+		sc.Input[VBP_IN_LOOKBACK_DAYS].SetInt(5);
+		sc.Input[VBP_IN_LOOKBACK_DAYS].SetIntLimits(1, 250);
+
+		// Set by dragging the anchor line; 0 = not placed yet.
+		Input_AnchorDateTime.Name = "Manual Line: Anchor Date-Time";
+		Input_AnchorDateTime.SetDateTime(0.0);
+
+		// Rotation
 
 		Input_RotationSize.Name = "Rotation Size (Points)";
 		Input_RotationSize.SetDouble(50.0);
@@ -4508,51 +4532,19 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 		Input_SwingMode.SetInt(1);
 		Input_SwingMode.SetIntLimits(1, 20);
 
-		// Unlisted: marks the chart as converted (see VBP_ATR_SWITCH_INPUT).
-		sc.Input[VBP_ATR_SWITCH_INPUT].SetYesNo(true);
-
-		SCInputRef Input_AtrMultiple = sc.Input[VBP_ATR_MULTIPLE_INPUT];
 		Input_AtrMultiple.Name = "Scale With Volatility: ATR Multiple (0 = Off)";
 		Input_AtrMultiple.SetDouble(0.0);
 		Input_AtrMultiple.SetDoubleLimits(0.0, 1000.0);
 
-		SCInputRef Input_AtrLength = sc.Input[VBP_ATR_LENGTH_INPUT];
-		Input_AtrLength.Name = "ATR Length (1-Minute Bars)";
-		Input_AtrLength.SetInt(30);
-		Input_AtrLength.SetIntLimits(1, VBP_MAX_ATR_LENGTH);
+		sc.Input[VBP_IN_ATR_LENGTH].Name = "ATR Length (1-Minute Bars)";
+		sc.Input[VBP_IN_ATR_LENGTH].SetInt(30);
+		sc.Input[VBP_IN_ATR_LENGTH].SetIntLimits(1, VBP_MAX_ATR_LENGTH);
 
-		// Was a Yes/No, so a saved No reads as Current Leg and Yes as
-		// Current + Previous Leg.
-		SCInputRef Input_LegProfile = sc.Input[VBP_LEG_PROFILE_INPUT];
 		Input_LegProfile.Name = "Leg Profile";
 		Input_LegProfile.SetCustomInputStrings("Current Leg;Current + Previous Leg;Previous Leg Only");
 		Input_LegProfile.SetCustomInputIndex(VBP_LEG_CURRENT);
 
-		Input_TimePeriod.Name = "Time Based: Period";
-		Input_TimePeriod.SetCustomInputStrings("Day (Globex + RTH);RTH;Globex;Active Session (RTH or Globex);Week;Month;Quarter");
-		Input_TimePeriod.SetCustomInputIndex(VBP_PERIOD_ACTIVE_SESSION);
-
-		Input_GlobexOpenTime.Name = "Globex Open Time (Chart Time Zone)";
-		Input_GlobexOpenTime.SetTime(18 * SECONDS_PER_HOUR);
-
-		Input_RTHOpenTime.Name = "RTH Open Time (Chart Time Zone)";
-		Input_RTHOpenTime.SetTime(9 * SECONDS_PER_HOUR + 30 * SECONDS_PER_MINUTE);
-
-		Input_RTHCloseTime.Name = "RTH Close Time (Chart Time Zone)";
-		Input_RTHCloseTime.SetTime(16 * SECONDS_PER_HOUR);
-
-		Input_LookbackDays.Name = "Rolling Lookback: Trading Days";
-		Input_LookbackDays.SetInt(5);
-		Input_LookbackDays.SetIntLimits(1, 250);
-
-		Input_AnchorSubgraph1.Name = "Subgraph: Anchor Study Subgraph";
-		Input_AnchorSubgraph1.SetStudySubgraphValues(0, 0);
-
-		Input_AnchorSubgraph2.Name = "Subgraph: Second Anchor Study Subgraph (Optional)";
-		Input_AnchorSubgraph2.SetStudySubgraphValues(0, 0);
-
-		// Unlisted: marks the chart as converted (see VBP_SUBGRAPH2_SWITCH_INPUT).
-		sc.Input[VBP_SUBGRAPH2_SWITCH_INPUT].SetYesNo(true);
+		// Profile
 
 		Input_DisplayMode.Name = "Display Mode";
 		Input_DisplayMode.SetCustomInputStrings("Volume;Delta;Volume + Delta (Split)");
@@ -4562,155 +4554,116 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 		Input_TicksPerBar.SetInt(10);
 		Input_TicksPerBar.SetIntLimits(1, 1000);
 
-		Input_ProfileWidth.Name = "Profile Width (Pixels)";
-		Input_ProfileWidth.SetInt(100);
-		Input_ProfileWidth.SetIntLimits(10, 2000);
-
-		Input_PositionOffset.Name = "Position Offset (Pixels From Right Edge)";
-		Input_PositionOffset.SetInt(250);
-		Input_PositionOffset.SetIntLimits(0, 5000);
-
-		Input_ShowVolume.Name = "Show Numbers";
-		Input_ShowVolume.SetYesNo(true);
-
-		Input_Threshold.Name = "Threshold (Delta and Split, 0 = Off)";
-		Input_Threshold.SetDouble(25.0);
-		Input_Threshold.SetDoubleLimits(0.0, 100000000.0);
-
 		Input_ValueAreaPercent.Name = "Value Area %";
 		Input_ValueAreaPercent.SetDouble(70.0);
 		Input_ValueAreaPercent.SetDoubleLimits(1.0, 100.0);
 
-		Input_FontSize.Name = "Font Size";
-		Input_FontSize.SetInt(8);
-		Input_FontSize.SetIntLimits(4, 48);
+		// Delta
 
-		Input_TextAlignment.Name = "Text Alignment";
-		Input_TextAlignment.SetCustomInputStrings("Left;Center;Right");
-		Input_TextAlignment.SetCustomInputIndex(VBP_TEXT_RIGHT);
+		sc.Input[VBP_IN_THRESHOLD].Name = "Threshold (Delta and Split, 0 = Off)";
+		sc.Input[VBP_IN_THRESHOLD].SetDouble(25.0);
+		sc.Input[VBP_IN_THRESHOLD].SetDoubleLimits(0.0, 100000000.0);
 
-		Input_Bold.Name = "Bold Text";
-		Input_Bold.SetYesNo(false);
+		sc.Input[VBP_IN_BOXED_DELTA].Name = "Outlined Box Style Over Threshold";
+		sc.Input[VBP_IN_BOXED_DELTA].SetYesNo(false);
 
-		Input_Outline.Name = "Outline Bars";
-		Input_Outline.SetYesNo(false);
+		// Split Mode
 
-		Input_DOMColumn.Name = "Trade DOM: Draw in Column";
-		Input_DOMColumn.SetCustomInputStrings("Off (Chart Right Edge);General Purpose 1;General Purpose 2;General Purpose 3;General Purpose 4;General Purpose 5");
-		Input_DOMColumn.SetCustomInputIndex(0);
+		Input_VolumeTicksPerBar.Name = "Volume Ticks Per Bar (0 = Same)";
+		Input_VolumeTicksPerBar.SetInt(1);
+		Input_VolumeTicksPerBar.SetIntLimits(0, 1000);
 
-		Input_VerticalAdjust.Name = "Vertical Adjust (Pixels, + = Down)";
-		Input_VerticalAdjust.SetInt(0);
-		Input_VerticalAdjust.SetIntLimits(-100, 100);
+		sc.Input[VBP_IN_DELTA_SIDE_WIDTH].Name = "Delta Side Width (Pixels, 0 = Half)";
+		sc.Input[VBP_IN_DELTA_SIDE_WIDTH].SetInt(0);
+		sc.Input[VBP_IN_DELTA_SIDE_WIDTH].SetIntLimits(0, 2000);
+
+		sc.Input[VBP_IN_VOLUME_SIDE_WIDTH].Name = "Volume Side Width (Pixels, 0 = Half)";
+		sc.Input[VBP_IN_VOLUME_SIDE_WIDTH].SetInt(0);
+		sc.Input[VBP_IN_VOLUME_SIDE_WIDTH].SetIntLimits(0, 2000);
+
+		sc.Input[VBP_IN_SPLIT_GAP].Name = "Gap Between Sides (Pixels)";
+		sc.Input[VBP_IN_SPLIT_GAP].SetInt(6);
+		sc.Input[VBP_IN_SPLIT_GAP].SetIntLimits(0, 200);
+
+		// Position
+
+		sc.Input[VBP_IN_PROFILE_WIDTH].Name = "Profile Width (Pixels)";
+		sc.Input[VBP_IN_PROFILE_WIDTH].SetInt(100);
+		sc.Input[VBP_IN_PROFILE_WIDTH].SetIntLimits(10, 2000);
+
+		sc.Input[VBP_IN_POSITION_OFFSET].Name = "Position Offset (Pixels From Right Edge)";
+		sc.Input[VBP_IN_POSITION_OFFSET].SetInt(250);
+		sc.Input[VBP_IN_POSITION_OFFSET].SetIntLimits(0, 5000);
 
 		Input_FillSpaceBars.Name = "Right Side Space for Profile (Bars, 0 = Off)";
 		Input_FillSpaceBars.SetInt(0);
 		Input_FillSpaceBars.SetIntLimits(0, 500);
 
-		Input_Opacity.Name = "Opacity % (100 = Solid)";
-		Input_Opacity.SetInt(100);
-		Input_Opacity.SetIntLimits(1, 100);
+		sc.Input[VBP_IN_DOM_COLUMN].Name = "Trade DOM: Draw in Column";
+		sc.Input[VBP_IN_DOM_COLUMN].SetCustomInputStrings("Off (Chart Right Edge);General Purpose 1;General Purpose 2;General Purpose 3;General Purpose 4;General Purpose 5");
+		sc.Input[VBP_IN_DOM_COLUMN].SetCustomInputIndex(0);
 
-		Input_ColorByPercentOfPOC.Name = "Color Volume Bars by % of POC";
-		Input_ColorByPercentOfPOC.SetYesNo(false);
+		sc.Input[VBP_IN_VERTICAL_ADJUST].Name = "Vertical Adjust (Pixels, + = Down)";
+		sc.Input[VBP_IN_VERTICAL_ADJUST].SetInt(0);
+		sc.Input[VBP_IN_VERTICAL_ADJUST].SetIntLimits(-100, 100);
 
-		// Volume bars colored by percentage of the POC volume: a fade from
-		// the low color (0%) to the high color (100%).
-		SCInputRef Input_LowVolumeColor = sc.Input[VBP_LOW_VOLUME_COLOR_INPUT];
-		Input_LowVolumeColor.Name = "Low Volume Color (0% of POC)";
-		Input_LowVolumeColor.SetColor(RGB(52, 57, 65));
+		// Bar Style
 
-		SCInputRef Input_HighVolumeColor = sc.Input[VBP_HIGH_VOLUME_COLOR_INPUT];
-		Input_HighVolumeColor.Name = "High Volume Color (100% of POC)";
-		Input_HighVolumeColor.SetColor(RGB(227, 228, 232));
+		sc.Input[VBP_IN_OPACITY].Name = "Opacity % (100 = Solid)";
+		sc.Input[VBP_IN_OPACITY].SetInt(100);
+		sc.Input[VBP_IN_OPACITY].SetIntLimits(1, 100);
 
-		// Set by dragging the anchor line; 0 = not placed yet.
-		Input_AnchorDateTime.Name = "Manual Line: Anchor Date-Time";
-		Input_AnchorDateTime.SetDateTime(0.0);
+		sc.Input[VBP_IN_OUTLINE].Name = "Outline Bars";
+		sc.Input[VBP_IN_OUTLINE].SetYesNo(false);
 
-		SCInputRef Input_BoxedDeltaBars = sc.Input[VBP_BOXED_DELTA_INPUT];
-		Input_BoxedDeltaBars.Name = "Outlined Box Style Over Threshold";
-		Input_BoxedDeltaBars.SetYesNo(false);
+		// Numbers
 
-		SCInputRef Input_VolumeTicksPerBar = sc.Input[VBP_VOLUME_TICKS_INPUT];
-		Input_VolumeTicksPerBar.Name = "Volume Ticks Per Bar (0 = Same)";
-		Input_VolumeTicksPerBar.SetInt(1);
-		Input_VolumeTicksPerBar.SetIntLimits(0, 1000);
+		sc.Input[VBP_IN_SHOW_NUMBERS].Name = "Show Numbers";
+		sc.Input[VBP_IN_SHOW_NUMBERS].SetYesNo(true);
 
-		SCInputRef Input_DeltaSideWidth = sc.Input[VBP_DELTA_SIDE_WIDTH_INPUT];
-		Input_DeltaSideWidth.Name = "Delta Side Width (Pixels, 0 = Half)";
-		Input_DeltaSideWidth.SetInt(0);
-		Input_DeltaSideWidth.SetIntLimits(0, 2000);
+		sc.Input[VBP_IN_FONT_SIZE].Name = "Font Size";
+		sc.Input[VBP_IN_FONT_SIZE].SetInt(8);
+		sc.Input[VBP_IN_FONT_SIZE].SetIntLimits(4, 48);
 
-		SCInputRef Input_VolumeSideWidth = sc.Input[VBP_VOLUME_SIDE_WIDTH_INPUT];
-		Input_VolumeSideWidth.Name = "Volume Side Width (Pixels, 0 = Half)";
-		Input_VolumeSideWidth.SetInt(0);
-		Input_VolumeSideWidth.SetIntLimits(0, 2000);
+		sc.Input[VBP_IN_TEXT_ALIGNMENT].Name = "Text Alignment";
+		sc.Input[VBP_IN_TEXT_ALIGNMENT].SetCustomInputStrings("Left;Center;Right");
+		sc.Input[VBP_IN_TEXT_ALIGNMENT].SetCustomInputIndex(VBP_TEXT_RIGHT);
 
-		SCInputRef Input_SplitGap = sc.Input[VBP_SPLIT_GAP_INPUT];
-		Input_SplitGap.Name = "Gap Between Sides (Pixels)";
-		Input_SplitGap.SetInt(6);
-		Input_SplitGap.SetIntLimits(0, 200);
+		sc.Input[VBP_IN_BOLD].Name = "Bold Text";
+		sc.Input[VBP_IN_BOLD].SetYesNo(false);
 
-		SCInputRef Input_SplitHeader = sc.Input[VBP_SPLIT_HEADER_INPUT];
-		Input_SplitHeader.Name = "========== Split Mode ==========";
-		Input_SplitHeader.SetCustomInputStrings(" ");
-		Input_SplitHeader.SetCustomInputIndex(0);
+		// Volume Colors by % of POC: a fade from the low color (0%) to the
+		// high color (100%).
 
-		const char* HeaderNames[VBP_NUM_HEADERS] =
-		{
-			"========== Anchor ==========",
-			"========== Profile ==========",
-			"========== Position ==========",
-			"========== Bar Style ==========",
-			"========== Numbers ==========",
-			"========== Volume Colors by % of POC ==========",
-		};
+		sc.Input[VBP_IN_COLOR_BY_PERCENT_OF_POC].Name = "Color Volume Bars by % of POC";
+		sc.Input[VBP_IN_COLOR_BY_PERCENT_OF_POC].SetYesNo(false);
 
-		for (int Header = 0; Header < VBP_NUM_HEADERS; ++Header)
-		{
-			SCInputRef Input_Header = sc.Input[VBP_FIRST_HEADER_INPUT + Header];
-			Input_Header.Name = HeaderNames[Header];
-			Input_Header.SetCustomInputStrings(" ");
-			Input_Header.SetCustomInputIndex(0);
-		}
+		sc.Input[VBP_IN_LOW_VOLUME_COLOR].Name = "Low Volume Color (0% of POC)";
+		sc.Input[VBP_IN_LOW_VOLUME_COLOR].SetColor(RGB(52, 57, 65));
 
-		SCInputRef Input_RotationHeader = sc.Input[VBP_ROTATION_HEADER_INPUT];
-		Input_RotationHeader.Name = "========== Rotation ==========";
-		Input_RotationHeader.SetCustomInputStrings(" ");
-		Input_RotationHeader.SetCustomInputIndex(0);
+		sc.Input[VBP_IN_HIGH_VOLUME_COLOR].Name = "High Volume Color (100% of POC)";
+		sc.Input[VBP_IN_HIGH_VOLUME_COLOR].SetColor(RGB(227, 228, 232));
 
-		SCInputRef Input_DeltaHeader = sc.Input[VBP_DELTA_HEADER_INPUT];
-		Input_DeltaHeader.Name = "========== Delta ==========";
-		Input_DeltaHeader.SetCustomInputStrings(" ");
-		Input_DeltaHeader.SetCustomInputIndex(0);
+		// Header rows
 
-		// The order the inputs are listed in, grouped under the headers. A
-		// negative entry is a header, -1 being the first.
-		const int DisplayOrder[] =
-		{
-			-1, 0, 3, 4, 5, 6, 7, 8, 9, VBP_FIRST_POC_BAND_INPUT + VBP_NUM_POC_BANDS,
-			VBP_ROTATION_HEADER_INPUT, 1, 2, VBP_ATR_MULTIPLE_INPUT, VBP_ATR_LENGTH_INPUT, VBP_LEG_PROFILE_INPUT,
-			-2, 11, 12, 17,
-			VBP_DELTA_HEADER_INPUT, 16, VBP_BOXED_DELTA_INPUT,
-			VBP_SPLIT_HEADER_INPUT, VBP_VOLUME_TICKS_INPUT, VBP_DELTA_SIDE_WIDTH_INPUT, VBP_VOLUME_SIDE_WIDTH_INPUT, VBP_SPLIT_GAP_INPUT,
-			-3, 13, 14, 24, 22, 23,
-			-4, 25, 21,
-			-5, 15, 18, 19, 20,
-			-6, 26, VBP_LOW_VOLUME_COLOR_INPUT, VBP_HIGH_VOLUME_COLOR_INPUT,
-		};
+		VbP_SetHeaderInput(sc.Input[VBP_IN_ANCHOR_HEADER], "========== Anchor ==========");
+		VbP_SetHeaderInput(sc.Input[VBP_IN_ROTATION_HEADER], "========== Rotation ==========");
+		VbP_SetHeaderInput(sc.Input[VBP_IN_PROFILE_HEADER], "========== Profile ==========");
+		VbP_SetHeaderInput(sc.Input[VBP_IN_DELTA_HEADER], "========== Delta ==========");
+		VbP_SetHeaderInput(sc.Input[VBP_IN_SPLIT_HEADER], "========== Split Mode ==========");
+		VbP_SetHeaderInput(sc.Input[VBP_IN_POSITION_HEADER], "========== Position ==========");
+		VbP_SetHeaderInput(sc.Input[VBP_IN_BAR_STYLE_HEADER], "========== Bar Style ==========");
+		VbP_SetHeaderInput(sc.Input[VBP_IN_NUMBERS_HEADER], "========== Numbers ==========");
+		VbP_SetHeaderInput(sc.Input[VBP_IN_POC_COLORS_HEADER], "========== Volume Colors by % of POC ==========");
 
 		uint16_t Position = 1;
-		for (int Entry : DisplayOrder)
-		{
-			const int InputIndex = (Entry < 0) ? VBP_FIRST_HEADER_INPUT - Entry - 1 : Entry;
+		for (int InputIndex : VBP_INPUT_DISPLAY_ORDER)
 			sc.Input[InputIndex].DisplayOrder = Position++;
-		}
 
 		return;
 	}
 
-	s_VbPState*& rp_State = reinterpret_cast<s_VbPState*&>(sc.GetPersistentPointer(1));
+	s_VbPState*& rp_State = reinterpret_cast<s_VbPState*&>(sc.GetPersistentPointer(VBP_PERSISTENT_POINTER_STATE));
 
 	if (sc.LastCallToFunction)
 	{
@@ -4726,20 +4679,6 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 		}
 
 		return;
-	}
-
-	// Convert a chart saved before the ATR and second-subgraph switches were
-	// folded into other inputs, keeping a switch that was off, off.
-	if (!sc.Input[VBP_ATR_SWITCH_INPUT].GetYesNo())
-	{
-		sc.Input[VBP_ATR_MULTIPLE_INPUT].SetDouble(0.0);
-		sc.Input[VBP_ATR_SWITCH_INPUT].SetYesNo(true);
-	}
-
-	if (!sc.Input[VBP_SUBGRAPH2_SWITCH_INPUT].GetYesNo())
-	{
-		sc.Input[VBP_IN_ANCHOR_SUBGRAPH_2].SetStudySubgraphValues(0, 0);
-		sc.Input[VBP_SUBGRAPH2_SWITCH_INPUT].SetYesNo(true);
 	}
 
 	// The optional right side space keeps the newest bars clear of the
@@ -4758,7 +4697,7 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 		delete rp_State;
 		rp_State = new s_VbPState;
 
-		for (int SubgraphIndex = 0; SubgraphIndex < NUM_LINE_SUBGRAPHS; ++SubgraphIndex)
+		for (int SubgraphIndex = 0; SubgraphIndex < VBP_NUM_LINE_SUBGRAPHS; ++SubgraphIndex)
 		{
 			for (int BarIndex = 0; BarIndex < sc.ArraySize; ++BarIndex)
 				sc.Subgraph[SubgraphIndex][BarIndex] = 0;
@@ -4771,9 +4710,10 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 		return;
 
 	const int LastIndex = sc.ArraySize - 1;
+	const int Method = Input_CalculationMethod.GetIndex();
+	const bool ManualLine = Method == VBP_METHOD_MANUAL_LINE;
 	const int TicksPerRow = Input_TicksPerBar.GetInt() < 1 ? 1 : Input_TicksPerBar.GetInt();
-
-	const bool ManualLine = Input_CalculationMethod.GetIndex() == VBP_METHOD_MANUAL_LINE;
+	const double ValueAreaPercent = Input_ValueAreaPercent.GetDouble();
 
 	// A call with no new trade and no full recalculation can't change the
 	// profile, so it does nothing; the drawing function still redraws the
@@ -4790,20 +4730,8 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 		return;
 	}
 
-	SCFloatArray AnchorSubgraph1;
-	SCFloatArray AnchorSubgraph2;
-
-	if (Input_CalculationMethod.GetIndex() == VBP_METHOD_SUBGRAPH)
-	{
-		sc.GetStudyArrayUsingID(Input_AnchorSubgraph1.GetStudyID(), Input_AnchorSubgraph1.GetSubgraphIndex(), AnchorSubgraph1);
-
-		if (Input_AnchorSubgraph2.GetStudyID() != 0)
-			sc.GetStudyArrayUsingID(Input_AnchorSubgraph2.GetStudyID(), Input_AnchorSubgraph2.GetSubgraphIndex(), AnchorSubgraph2);
-	}
-
 	// The rotation size: fixed, or scaled with the 1-minute ATR bar by bar.
-	const bool ScaleRotation = Input_CalculationMethod.GetIndex() == VBP_METHOD_ROTATION
-		&& sc.Input[VBP_ATR_MULTIPLE_INPUT].GetDouble() > 0;
+	const bool ScaleRotation = Method == VBP_METHOD_ROTATION && Input_AtrMultiple.GetDouble() > 0;
 
 	if (ScaleRotation)
 		VbP_UpdateAtr(sc, State.Atr);
@@ -4812,7 +4740,8 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 	{
 		if (ScaleRotation && BarIndex < static_cast<int>(State.Atr.BarRotation.size()))
 		{
-			// the forming bar before its first trade is read: the bar before's size
+			// The forming bar before its first trade is read uses the size
+			// of the bar before it.
 			for (int Index = BarIndex; Index >= 0 && Index >= BarIndex - 1; --Index)
 			{
 				if (State.Atr.BarRotation[Index] > 0)
@@ -4826,13 +4755,13 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 	// forming is applied to a copy, so its changing values aren't counted
 	// more than once.
 	for (int BarIndex = State.NextAnchorBar; BarIndex < LastIndex; ++BarIndex)
-		VbP_ApplyAnchorBar(sc, BarIndex, State.Anchor, AnchorSubgraph1, AnchorSubgraph2, RotationAt(BarIndex));
+		VbP_ApplyAnchorBar(sc, BarIndex, State.Anchor, RotationAt(BarIndex));
 
 	if (State.NextAnchorBar < LastIndex)
 		State.NextAnchorBar = LastIndex;
 
 	s_VbPAnchorState LiveAnchor = State.Anchor;
-	VbP_ApplyAnchorBar(sc, LastIndex, LiveAnchor, AnchorSubgraph1, AnchorSubgraph2, RotationAt(LastIndex));
+	VbP_ApplyAnchorBar(sc, LastIndex, LiveAnchor, RotationAt(LastIndex));
 
 	// The study is called on mouse events while the anchor line is in use, so
 	// the profile follows the line as soon as it is dropped. See the early
@@ -4852,7 +4781,7 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 		{
 			const int ClearFrom = (AnchorIndex >= 0 && AnchorIndex < State.ProfileAnchor) ? AnchorIndex : State.ProfileAnchor;
 
-			for (int SubgraphIndex = 0; SubgraphIndex < NUM_LINE_SUBGRAPHS; ++SubgraphIndex)
+			for (int SubgraphIndex = 0; SubgraphIndex < VBP_NUM_LINE_SUBGRAPHS; ++SubgraphIndex)
 			{
 				for (int BarIndex = ClearFrom; BarIndex < sc.ArraySize; ++BarIndex)
 					sc.Subgraph[SubgraphIndex][BarIndex] = 0;
@@ -4895,17 +4824,17 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 	double POC = 0, VAH = 0, VAL = 0;
 	State.TicksPerRow = TicksPerRow;
 
-	if (!VbP_BuildRows(sc, State.LiveProfile, TicksPerRow, Input_ValueAreaPercent.GetDouble(), State.Rows, POC, VAH, VAL))
+	if (!VbP_BuildRows(sc, State.LiveProfile, TicksPerRow, ValueAreaPercent, State.Rows, POC, VAH, VAL))
 		return;
 
 	// Split mode with its own volume row size: build the volume rows too.
 	// POC and the value area are volume levels, so their lines follow them.
-	const int VolumeTicksPerRow = sc.Input[VBP_VOLUME_TICKS_INPUT].GetInt();
+	const int VolumeTicksPerRow = Input_VolumeTicksPerBar.GetInt();
 
 	if (Input_DisplayMode.GetIndex() == VBP_DISPLAY_SPLIT && VolumeTicksPerRow > 0 && VolumeTicksPerRow != TicksPerRow)
 	{
 		State.VolumeTicksPerRow = VolumeTicksPerRow;
-		VbP_BuildRows(sc, State.LiveProfile, VolumeTicksPerRow, Input_ValueAreaPercent.GetDouble(), State.VolumeRows, POC, VAH, VAL);
+		VbP_BuildRows(sc, State.LiveProfile, VolumeTicksPerRow, ValueAreaPercent, State.VolumeRows, POC, VAH, VAL);
 	}
 	else
 		State.VolumeRows.clear();
@@ -4913,11 +4842,10 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 	// The previous Rotation leg, from the pivot before the anchor through the
 	// anchor bar. Its bars are closed, so it is built once per leg, unless
 	// the anchor is the bar still forming.
-	int PrevLegStart = -1;
-	const int LegChoice = Input_CalculationMethod.GetIndex() == VBP_METHOD_ROTATION
-		? sc.Input[VBP_LEG_PROFILE_INPUT].GetIndex() : VBP_LEG_CURRENT;
+	const int LegChoice = Method == VBP_METHOD_ROTATION ? static_cast<int>(Input_LegProfile.GetIndex()) : VBP_LEG_CURRENT;
 	State.PrevLegOnly = LegChoice == VBP_LEG_PREVIOUS_ONLY;
 
+	int PrevLegStart = -1;
 	if (LegChoice != VBP_LEG_CURRENT)
 	{
 		const int AnchorPivot = LiveAnchor.NumPivots - Input_SwingMode.GetInt();
@@ -4941,11 +4869,10 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 		}
 
 		double LegPOC = 0, LegVAH = 0, LegVAL = 0;
-		if (!VbP_BuildRows(sc, LegProfile, TicksPerRow, Input_ValueAreaPercent.GetDouble(), State.PrevRows, LegPOC, LegVAH, LegVAL))
-			State.PrevRows.clear();
+		VbP_BuildRows(sc, LegProfile, TicksPerRow, ValueAreaPercent, State.PrevRows, LegPOC, LegVAH, LegVAL);
 
 		if (!State.VolumeRows.empty())
-			VbP_BuildRows(sc, LegProfile, State.VolumeTicksPerRow, Input_ValueAreaPercent.GetDouble(), State.PrevVolumeRows, LegPOC, LegVAH, LegVAL);
+			VbP_BuildRows(sc, LegProfile, State.VolumeTicksPerRow, ValueAreaPercent, State.PrevVolumeRows, LegPOC, LegVAH, LegVAL);
 		else
 			State.PrevVolumeRows.clear();
 

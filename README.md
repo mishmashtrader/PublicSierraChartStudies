@@ -8,7 +8,7 @@ Free custom studies for Sierra Chart, shared as source code under the MIT licens
 | [VWAP Extensions](#vwap-extensions) | VWAP Extensions | Carries the previous period's VWAP and bands across the current period, and draws the current period's open, for Sierra Chart's built-in **Volume Weighted Average Price** study. |
 | [MTF VWAP Levels](#mtf-vwap-levels) | MTF VWAP Levels | Weekly, Monthly, Quarterly and Yearly VWAP levels on one chart, read from the other charts in the chartbook. One study on your trading chart replaces a stack of Study Subgraph overlays. |
 | [Daily MGI](#daily-mgi) | Daily MGI | Plots the day's market generated levels: overnight high and low, prior day high, low and close, initial balance, opening range, the open and the London open. |
-| [Anchored VbP](#anchored-vbp) | Anchored VbP | An anchored volume and delta profile, anchored by one of five methods and drawn at the right edge of the chart or in a Trade DOM column. |
+| [Anchored VbP](#anchored-vbp) | Anchored VbP | An anchored volume and delta profile, anchored by one of four methods and drawn at the right edge of the chart or in a Trade DOM column. |
 | [RTH VWAP](#rth-vwap) | RTH VWAP | An RTH-only VWAP with standard deviation bands on a 24-hour (ETH) chart, so you don't need a second RTH chart. |
 
 ## Install
@@ -304,7 +304,7 @@ The defaults are US Eastern time. If your chart is in Central time, use 17:00 / 
 
 ## Anchored VbP
 
-An anchored volume and delta profile, anchored by one of five methods and drawn at the right edge of the chart or in a Trade DOM column.
+An anchored volume and delta profile, anchored by one of four methods and drawn at the right edge of the chart or in a Trade DOM column.
 
 ### What it draws
 
@@ -316,17 +316,16 @@ One profile, drawn at the right edge of the chart. It covers the bars from an an
 - **Show Numbers** writes the volume (or the signed delta) inside each bar. Every bar over the threshold gets a number, centred on its bar. Where bars are thinner than the text the numbers overlap, so zoom in or lower Font Size to read them.
 - **POC**, **VAH** and **VAL** lines run from the anchor to the current bar. All three are hidden by default; to show one, set its Draw Style in the Subgraphs tab (Dash for the gold POC, Line for the others). Hidden, their values can still be used by other studies.
 
-To stack several profiles, add the study again with a different method and set its **VbP Position Offset** to at least the width of the profile to its right.
+To stack several profiles, add the study again with a different method and set its **Position Offset** to at least the width of the profile to its right.
 
 ### Calculation Method
 
 | Method | Anchor | Settings |
 |---|---|---|
-| Rotation | The most recent swing of at least *Rotation Size* points. The profile keeps growing until price moves the other way by that much, then it re-anchors at the turn. **Swing Mode** 2 anchors one swing further back, 3 two swings back, and so on. Optionally the size grows with volatility (see below). | Rotation Size (50), Swing Mode (1), Scale Size With Volatility (No) |
+| Rotation | The most recent swing of at least *Rotation Size* points. The profile keeps growing until price moves the other way by that much, then it re-anchors at the turn. **Swing Mode** 2 anchors one swing further back, 3 two swings back, and so on. Optionally the size grows with volatility (see below). | Rotation Size (50), Swing Mode (1), ATR Multiple (0 = off) |
 | Time Based | The start of the current Day, RTH, Globex, Active Session, Week, Month or Quarter | Period (Active Session), session times |
 | Rolling Lookback | The first bar of the trading day N days back, counting today | Trading Days (5) |
-| Subgraph | The last bar where the chosen study subgraph is non-zero. It re-anchors on the next print. An optional second subgraph also counts. | Anchor Study Subgraph, Second Anchor Study Subgraph |
-| Manual Line | A yellow dashed vertical line labelled "VbP Anchor". Drag it to any bar and the profile starts there. It first appears 60 bars back. | Manual Line: Anchor Date-Time |
+| Manual Line | A dotted grey vertical line labelled "VbP Anchor". Drag it to any bar and the profile starts there. It first appears 60 bars back. | Manual Line: Anchor Date-Time |
 
 Time Based periods:
 
@@ -362,12 +361,10 @@ On the Settings and Inputs tab the inputs are grouped under header rows: Anchor,
 | Input | Default | Notes |
 |---|---|---|
 | **Anchor** | | |
-| Calculation Method | Rotation | Rotation, Time Based, Rolling Lookback, Subgraph, Manual Line |
+| Calculation Method | Rotation | Rotation, Time Based, Rolling Lookback, Manual Line |
 | Time Based: Period | Active Session | |
 | Globex Open / RTH Open / RTH Close Time | 18:00 / 09:30 / 16:00 | Chart time zone. For Central time use 17:00 / 08:30 / 15:00. |
 | Rolling Lookback: Trading Days | 5 | Up to 250 |
-| Subgraph: Anchor Study Subgraph | none | Pick the study and subgraph whose prints should anchor the profile |
-| Subgraph: Second Anchor Study Subgraph (Optional) | none | Used whenever one is set |
 | Manual Line: Anchor Date-Time | (set by the line) | Dragging the line updates it, and typing a date-time moves the line. It is saved with the Chartbook, so the line comes back where you left it. |
 | **Rotation** | | |
 | Rotation Size (Points) | 50 | Scale it to the instrument. |
@@ -412,7 +409,7 @@ The other profile colors (delta, value area, POC, text and outline) are in the S
 4. Set **Trade DOM: Draw in Column** to the column you added. The profile fills that column, and the longest bar on screen spans the full column width.
 5. If the bars sit half a row off the DOM prices, adjust **Vertical Adjust**.
 
-Every calculation method works on the DOM. The DOM's bars come from its own chart settings (bar period and days to load), so Time Based, Rolling Lookback and Rotation need enough days loaded. Subgraph anchoring needs the anchor study on the same DOM. With the column set to Off, or if the column isn't on the DOM, the profile draws at the right edge as on a normal chart.
+Every calculation method works on the DOM. The DOM's bars come from its own chart settings (bar period and days to load), so Time Based, Rolling Lookback and Rotation need enough days loaded. With the column set to Off, or if the column isn't on the DOM, the profile draws at the right edge as on a normal chart.
 
 ### Good to know
 
