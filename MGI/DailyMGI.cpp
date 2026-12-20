@@ -1,3 +1,6 @@
+// Copyright (c) 2026 MishMashTrader
+// Licensed under the MIT License. See the LICENSE file or https://opensource.org/licenses/MIT
+//
 // Daily MGI: Market Generated Information levels for the trading day.
 //
 // Plots:

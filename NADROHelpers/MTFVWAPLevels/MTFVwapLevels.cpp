@@ -1,4 +1,7 @@
-// MTF(Multi Timeframe) VWAP Levels: plots Weekly, Monthly, Quarterly and Yearly VWAP levels on
+// Copyright (c) 2026 MishMashTrader
+// Licensed under the MIT License. See the LICENSE file or https://opensource.org/licenses/MIT
+//
+// MTF VWAP Levels: plots Weekly, Monthly, Quarterly and Yearly VWAP levels on
 // one chart, by reading them from the other charts in the chartbook.
 //
 // For each timeframe it reads one built-in Volume Weighted Average Price

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 MishMashTrader
+// Licensed under the MIT License. See the LICENSE file or https://opensource.org/licenses/MIT
+//
 // VWAP Extensions: draws the previous period's VWAP and bands across the
 // current period, and the current period's open, for Sierra Chart's built-in
 // Volume Weighted Average Price study.

@@ -52,6 +52,6 @@ If your VWAP bands are set up differently, change the three band-number inputs.
 
 This study is part of a collection: the collection's combined file and README install every study at once. To build it on its own:
 
-1. Put `MTFVWAPLevels.cpp` in your Sierra Chart **ACS_Source** folder.
+1. Put `MTFVwapLevels.cpp` in your Sierra Chart **ACS_Source** folder.
 2. Choose **Analysis >> Build Custom Studies DLL**, click **Select Files**, choose the file, then **Build >> Remote Build** (or **Remote Build - Standard**).
 3. Add **MTF VWAP Levels** from **Analysis >> Studies >> Add Custom Study**. It's under the heading in the file's `SCDLLName` line.
