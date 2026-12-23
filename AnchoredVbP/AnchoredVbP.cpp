@@ -21,8 +21,10 @@
 // Each row of the profile covers Ticks Per Bar ticks. In Volume mode the
 // row length is its volume and the POC and value area rows get their own
 // colors. In Delta mode the length is |Ask - Bid volume|, blue for positive
-// and red for negative, and rows under Threshold get a third color.
-// POC, VAH and VAL are also drawn as subgraphs from the anchor.
+// and red for negative, and rows under Threshold get a third color. Split
+// mode draws delta to the left of a centre line and volume to the right.
+// POC, VAH and VAL are also drawn as subgraphs from the anchor, and an
+// optional label names the profile above it, below it, or both.
 //
 // On a Trade DOM the profile can fill one of the DOM's General Purpose
 // columns instead of the chart's right edge.
@@ -67,6 +69,13 @@ enum VbPTextAlignmentEnum
 	VBP_TEXT_LEFT = 0,
 	VBP_TEXT_CENTER = 1,
 	VBP_TEXT_RIGHT = 2
+};
+
+enum VbPLabelPositionEnum
+{
+	VBP_LABEL_TOP = 0,
+	VBP_LABEL_BOTTOM = 1,
+	VBP_LABEL_TOP_AND_BOTTOM = 2
 };
 
 enum VbPLegProfileEnum
@@ -125,7 +134,11 @@ enum VbPInputEnum
 	VBP_IN_LEG_PROFILE = 52,
 	VBP_IN_ROTATION_HEADER = 53,
 	VBP_IN_DELTA_HEADER = 54,
-	VBP_IN_SPLIT_GAP = 55
+	VBP_IN_SPLIT_GAP = 55,
+	VBP_IN_LABELS_HEADER = 56,
+	VBP_IN_LABEL_POSITION = 57,
+	VBP_IN_CURRENT_LEG_LABEL = 58,
+	VBP_IN_PREVIOUS_LEG_LABEL = 59
 };
 
 // The inputs as listed on the Settings and Inputs tab, grouped under their
@@ -157,6 +170,9 @@ const int VBP_INPUT_DISPLAY_ORDER[] =
 	VBP_IN_NUMBERS_HEADER,
 	VBP_IN_SHOW_NUMBERS, VBP_IN_FONT_SIZE, VBP_IN_TEXT_ALIGNMENT, VBP_IN_BOLD,
 
+	VBP_IN_LABELS_HEADER,
+	VBP_IN_LABEL_POSITION, VBP_IN_CURRENT_LEG_LABEL, VBP_IN_PREVIOUS_LEG_LABEL,
+
 	VBP_IN_POC_COLORS_HEADER,
 	VBP_IN_COLOR_BY_PERCENT_OF_POC, VBP_IN_LOW_VOLUME_COLOR, VBP_IN_HIGH_VOLUME_COLOR,
 };
@@ -177,7 +193,8 @@ enum VbPSubgraphEnum
 	VBP_SG_TEXT_COLOR = 9,
 	VBP_SG_OUTLINE_COLOR = 10,
 	VBP_SG_ANCHOR_LINE = 11,
-	VBP_NUM_SUBGRAPHS = 12
+	VBP_SG_LABEL_COLOR = 12,
+	VBP_NUM_SUBGRAPHS = 13
 };
 
 const int VBP_NUM_LINE_SUBGRAPHS = 3;
@@ -196,6 +213,7 @@ const int VBP_MAX_PIVOTS = 32;
 const int VBP_MAX_DAY_STARTS = 256;  // covers the 250 day lookback limit
 
 const int VBP_PREVIOUS_LEG_GAP = 10;  // pixels between the two profiles
+const int VBP_LABEL_GAP = 4;  // pixels between a profile and its label
 const int VBP_MAX_ATR_LENGTH = 240;
 
 const int VBP_PERSISTENT_POINTER_STATE = 1;
@@ -333,15 +351,15 @@ struct s_VbPState
 	// the current profile's place.
 	bool PrevLegOnly = false;
 
-	// Number labels collected while drawing the bars and drawn after them,
-	// so no bar is painted over a label. Reused to avoid allocating.
-	struct s_Label
+	// The numbers collected while drawing the bars and written after them,
+	// so no bar is painted over a number. Reused to avoid allocating.
+	struct s_Number
 	{
 		int Top;
 		double Value;
 		COLORREF Color;
 	};
-	std::vector<s_Label> Labels;
+	std::vector<s_Number> Numbers;
 
 	// The last bar as of the previous call, to tell calls with no new trade
 	// apart from real updates.
@@ -571,7 +589,7 @@ void VbP_ApplyAnchorBar(SCStudyInterfaceRef sc, int BarIndex, s_VbPAnchorState& 
 }
 
 /*==========================================================================*/
-// Volatility scaled rotation.
+// Tick math, shared by the profile rows and the ATR.
 
 int VbP_ToTick(double Price, double TickSize)
 {
@@ -585,6 +603,9 @@ int64_t VbP_FloorDiv(int64_t Value, int64_t Divisor)
 		--Result;
 	return Result;
 }
+
+/*==========================================================================*/
+// Volatility scaled rotation.
 
 // One trade (or a whole bar read as one) into the 1-minute bars. A minute
 // is closed, and its true range counted, when the first trade of the next
@@ -926,6 +947,20 @@ bool VbP_GetDOMColumn(SCStudyInterfaceRef sc, int& r_Left, int& r_Right)
 	return r_Right - r_Left > 2;
 }
 
+// The chart's own text font (Arial is the ACSIL default), so the profile's
+// text matches the rest of the chart at the same point size.
+n_ACSIL::s_GraphicsFont VbP_ChartFont(SCStudyInterfaceRef sc, int Height, int Weight, bool Italic)
+{
+	n_ACSIL::s_GraphicsFont Font;
+	const SCString ChartFontFace = sc.GetChartTextFontFaceName();
+	if (!ChartFontFace.IsEmpty())
+		Font.m_FaceName = ChartFontFace;
+	Font.m_Height = Height;
+	Font.m_Weight = Weight;
+	Font.m_IsItalic = Italic;
+	return Font;
+}
+
 n_ACSIL::s_GraphicsColor VbP_Color(COLORREF Color)
 {
 	n_ACSIL::s_GraphicsColor GraphicsColor;
@@ -933,10 +968,40 @@ n_ACSIL::s_GraphicsColor VbP_Color(COLORREF Color)
 	return GraphicsColor;
 }
 
+// Writes a profile's label centred over it, above its top edge, below its
+// bottom edge, or both, as the Label Position input says.
+void VbP_DrawProfileLabel(SCStudyInterfaceRef sc, const char* Label, int Left, int Right, int TopY, int BottomY)
+{
+	if (Label == nullptr || Label[0] == '\0')
+		return;
+
+	// Small, italic and muted, so it names the profile without competing
+	// with the numbers in it.
+	sc.Graphics.SetTextFont(VbP_ChartFont(sc, sc.Input[VBP_IN_FONT_SIZE].GetInt(), FW_NORMAL, true));
+	sc.Graphics.SetBackgroundMode(TRANSPARENT);
+	sc.Graphics.SetTextColor(VbP_Color(sc.Subgraph[VBP_SG_LABEL_COLOR].PrimaryColor & 0xFFFFFF));
+	sc.Graphics.SetTextAlign(TA_CENTER | TA_TOP | TA_NOUPDATECP);
+
+	const SCString Text = Label;
+	const int X = (Left + Right) / 2;
+	const int Position = sc.Input[VBP_IN_LABEL_POSITION].GetIndex();
+
+	if (Position != VBP_LABEL_BOTTOM)
+		sc.Graphics.DrawTextAt(Text, X, TopY - VBP_LABEL_GAP - sc.Graphics.GetTextHeight());
+	if (Position != VBP_LABEL_TOP)
+		sc.Graphics.DrawTextAt(Text, X, BottomY + VBP_LABEL_GAP);
+
+	sc.Graphics.ResetTextFont();
+	sc.Graphics.ResetTextColor();
+	sc.Graphics.ResetBackgroundMode();
+	sc.Graphics.ResetTextAlign();
+}
+
 // Draws one profile from its rows, ExtraOffset pixels further left than the
-// position inputs put it. SplitVolumeRows, when not empty, are Split mode's
-// volume rows of their own size. Returns the width drawn, 0 if nothing.
-int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vector<s_VbPRow>& Rows, int TicksPerRow, const std::vector<s_VbPRow>& SplitVolumeRows, int SplitVolumeTicks, int ExtraOffset, bool AllowDOMColumn)
+// position inputs put it, with Label above or below it. SplitVolumeRows,
+// when not empty, are Split mode's volume rows of their own size. Returns
+// the width drawn, 0 if nothing.
+int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vector<s_VbPRow>& Rows, int TicksPerRow, const std::vector<s_VbPRow>& SplitVolumeRows, int SplitVolumeTicks, int ExtraOffset, bool AllowDOMColumn, const char* Label)
 {
 	if (Rows.empty())
 		return 0;
@@ -1110,15 +1175,6 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 		sc.Graphics.SetBrush(HollowBrush);
 	}
 
-	n_ACSIL::s_GraphicsFont Font;
-	// The chart's own text font (Arial is the ACSIL default), so the numbers
-	// match the rest of the chart at the same point size.
-	const SCString ChartFontFace = sc.GetChartTextFontFaceName();
-	if (!ChartFontFace.IsEmpty())
-		Font.m_FaceName = ChartFontFace;
-	Font.m_Height = FontSize;
-	Font.m_Weight = Bold ? FW_BOLD : FW_NORMAL;
-
 	// Text is anchored at a point on the row's middle, so each row's number
 	// stays on its own row. In Split mode only delta rows get numbers, which
 	// sit right-aligned against the centre line.
@@ -1141,7 +1197,7 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 
 	if (ShowNumbers)
 	{
-		sc.Graphics.SetTextFont(Font);
+		sc.Graphics.SetTextFont(VbP_ChartFont(sc, FontSize, Bold ? FW_BOLD : FW_NORMAL, false));
 		sc.Graphics.SetBackgroundMode(TRANSPARENT);
 		sc.Graphics.SetTextAlign(TextAlign);
 		TextHeight = sc.Graphics.GetTextHeight();
@@ -1243,11 +1299,11 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 	if (Translucent)
 		sc.Graphics.SetMixMode(R2_MERGEPEN);
 
-	p_State->Labels.clear();
+	p_State->Numbers.clear();
 
 	// Rows run from the lowest price up, so up the screen. Rows below the
 	// region are skipped and the loop stops at the first row above it.
-	const bool WantLabels = ShowNumbers && TextHeight > 0;
+	const bool WantNumbers = ShowNumbers && TextHeight > 0;
 
 	auto DrawRows = [&](const std::vector<s_VbPRow>& RowSet, int RowTicks, bool DrawVolume, bool DrawDelta)
 	{
@@ -1280,7 +1336,7 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 
 			// Centred on its own row. On rows shorter than the text, numbers
 			// overlap their neighbours rather than drifting off their bars.
-			const int LabelTop = (RowTop + RowBottom - TextHeight) / 2;
+			const int NumberTop = (RowTop + RowBottom - TextHeight) / 2;
 
 			if (DrawVolume && Row.Volume > 0)
 			{
@@ -1322,8 +1378,8 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 				}
 
 				// In Split mode only the delta side gets numbers.
-				if (WantLabels && !SplitMode)
-					p_State->Labels.push_back({LabelTop, Row.Volume, TintedTextColor(Color)});
+				if (WantNumbers && !SplitMode)
+					p_State->Numbers.push_back({NumberTop, Row.Volume, TintedTextColor(Color)});
 			}
 
 			if (DrawDelta && Row.Delta != 0)
@@ -1353,15 +1409,15 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 				if (Length > 0)
 					DrawBar(Axis - Length, Axis, Top, Bottom, Color, Boxed);
 
-				if (WantLabels && !BelowThreshold)
+				if (WantNumbers && !BelowThreshold)
 				{
 					// The second color of the delta color subgraph, or the tinted
 					// Text Color if that was left at black.
-					COLORREF LabelColor = sc.Subgraph[DeltaColorSubgraph].SecondaryColor & 0xFFFFFF;
-					if (LabelColor == 0)
-						LabelColor = TintedTextColor(Color);
+					COLORREF NumberColor = sc.Subgraph[DeltaColorSubgraph].SecondaryColor & 0xFFFFFF;
+					if (NumberColor == 0)
+						NumberColor = TintedTextColor(Color);
 
-					p_State->Labels.push_back({LabelTop, Row.Delta, LabelColor});
+					p_State->Numbers.push_back({NumberTop, Row.Delta, NumberColor});
 				}
 			}
 		}
@@ -1380,21 +1436,21 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 	COLORREF CurrentTextColor = 0;
 	bool HasTextColor = false;
 
-	for (const auto& Label : p_State->Labels)
+	for (const auto& Number : p_State->Numbers)
 	{
-		if (Label.Top + TextHeight < RegionTop || Label.Top > RegionBottom)
+		if (Number.Top + TextHeight < RegionTop || Number.Top > RegionBottom)
 			continue;
 
-		if (!HasTextColor || Label.Color != CurrentTextColor)
+		if (!HasTextColor || Number.Color != CurrentTextColor)
 		{
-			sc.Graphics.SetTextColor(VbP_Color(Label.Color));
-			CurrentTextColor = Label.Color;
+			sc.Graphics.SetTextColor(VbP_Color(Number.Color));
+			CurrentTextColor = Number.Color;
 			HasTextColor = true;
 		}
 
 		SCString Text;
-		Text.Format("%.0f", Label.Value);
-		sc.Graphics.DrawTextAt(Text, TextX, Label.Top);
+		Text.Format("%.0f", Number.Value);
+		sc.Graphics.DrawTextAt(Text, TextX, Number.Top);
 	}
 
 	if (Translucent)
@@ -1411,6 +1467,19 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 		sc.Graphics.ResetTextAlign();
 	}
 
+	// The profile's top and bottom edges, over every row drawn.
+	int LowTick = Rows.front().LowTick;
+	int HighTick = Rows.back().LowTick + TicksPerRow;
+	if (SeparateVolumeRows)
+	{
+		if (VolumeRowSet.front().LowTick < LowTick)
+			LowTick = VolumeRowSet.front().LowTick;
+		if (VolumeRowSet.back().LowTick + VolumeTicks > HighTick)
+			HighTick = VolumeRowSet.back().LowTick + VolumeTicks;
+	}
+
+	VbP_DrawProfileLabel(sc, Label, Left, Right, RowEdgeY(HighTick), RowEdgeY(LowTick));
+
 	return Width;
 }
 
@@ -1424,10 +1493,13 @@ void VbP_DrawProfile(HWND WindowHandle, HDC DeviceContext, SCStudyInterfaceRef s
 	if (p_State == nullptr || sc.TickSize <= 0)
 		return;
 
+	const char* CurrentLabel = sc.Input[VBP_IN_CURRENT_LEG_LABEL].GetString();
+	const char* PreviousLabel = sc.Input[VBP_IN_PREVIOUS_LEG_LABEL].GetString();
+
 	if (p_State->PrevLegOnly)
 	{
 		VbP_DrawRowSets(sc, p_State, p_State->PrevRows, p_State->TicksPerRow,
-			p_State->PrevVolumeRows, p_State->VolumeTicksPerRow, 0, true);
+			p_State->PrevVolumeRows, p_State->VolumeTicksPerRow, 0, true, PreviousLabel);
 		return;
 	}
 
@@ -1441,11 +1513,11 @@ void VbP_DrawProfile(HWND WindowHandle, HDC DeviceContext, SCStudyInterfaceRef s
 	if (!InDOMColumn && !p_State->PrevRows.empty())
 	{
 		PreviousWidth = VbP_DrawRowSets(sc, p_State, p_State->PrevRows, p_State->TicksPerRow,
-			p_State->PrevVolumeRows, p_State->VolumeTicksPerRow, 0, false);
+			p_State->PrevVolumeRows, p_State->VolumeTicksPerRow, 0, false, PreviousLabel);
 	}
 
 	VbP_DrawRowSets(sc, p_State, p_State->Rows, p_State->TicksPerRow, p_State->VolumeRows, p_State->VolumeTicksPerRow,
-		PreviousWidth > 0 ? PreviousWidth + VBP_PREVIOUS_LEG_GAP : 0, true);
+		PreviousWidth > 0 ? PreviousWidth + VBP_PREVIOUS_LEG_GAP : 0, true, CurrentLabel);
 }
 
 /*==========================================================================*/
@@ -1544,6 +1616,16 @@ int VbP_UpdateAnchorLine(SCStudyInterfaceRef sc, SCInputRef Input_AnchorDateTime
 }
 
 /*==========================================================================*/
+// Zeroes the POC, VAH and VAL lines from FromIndex to the last bar.
+void VbP_ClearLines(SCStudyInterfaceRef sc, int FromIndex)
+{
+	for (int SubgraphIndex = 0; SubgraphIndex < VBP_NUM_LINE_SUBGRAPHS; ++SubgraphIndex)
+	{
+		for (int BarIndex = FromIndex; BarIndex < sc.ArraySize; ++BarIndex)
+			sc.Subgraph[SubgraphIndex][BarIndex] = 0;
+	}
+}
+
 // A header row in the inputs list: a name and no setting.
 void VbP_SetHeaderInput(SCInputRef Input, const char* Name)
 {
@@ -1632,6 +1714,9 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 
 		sc.Subgraph[VBP_SG_OUTLINE_COLOR].Name = "Profile: Outline Color";
 		sc.Subgraph[VBP_SG_OUTLINE_COLOR].PrimaryColor = RGB(30, 30, 30);
+
+		sc.Subgraph[VBP_SG_LABEL_COLOR].Name = "Profile: Label Color";
+		sc.Subgraph[VBP_SG_LABEL_COLOR].PrimaryColor = RGB(140, 146, 165);
 
 		Subgraph_AnchorLine.Name = "Manual Line: Anchor Line";
 		Subgraph_AnchorLine.PrimaryColor = RGB(110, 110, 120);
@@ -1786,6 +1871,18 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 		sc.Input[VBP_IN_BOLD].Name = "Bold Text";
 		sc.Input[VBP_IN_BOLD].SetYesNo(false);
 
+		// Labels: the profile's name above or below it. Empty = no label.
+
+		sc.Input[VBP_IN_LABEL_POSITION].Name = "Label Position";
+		sc.Input[VBP_IN_LABEL_POSITION].SetCustomInputStrings("Top;Bottom;Top & Bottom");
+		sc.Input[VBP_IN_LABEL_POSITION].SetCustomInputIndex(VBP_LABEL_TOP_AND_BOTTOM);
+
+		sc.Input[VBP_IN_CURRENT_LEG_LABEL].Name = "Current Leg Label";
+		sc.Input[VBP_IN_CURRENT_LEG_LABEL].SetString("Current Leg");
+
+		sc.Input[VBP_IN_PREVIOUS_LEG_LABEL].Name = "Previous Leg Label";
+		sc.Input[VBP_IN_PREVIOUS_LEG_LABEL].SetString("Previous Leg");
+
 		// Volume Colors by % of POC: a fade from the low color (0%) to the
 		// high color (100%).
 
@@ -1808,6 +1905,7 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 		VbP_SetHeaderInput(sc.Input[VBP_IN_POSITION_HEADER], "========== Position ==========");
 		VbP_SetHeaderInput(sc.Input[VBP_IN_BAR_STYLE_HEADER], "========== Bar Style ==========");
 		VbP_SetHeaderInput(sc.Input[VBP_IN_NUMBERS_HEADER], "========== Numbers ==========");
+		VbP_SetHeaderInput(sc.Input[VBP_IN_LABELS_HEADER], "========== Labels ==========");
 		VbP_SetHeaderInput(sc.Input[VBP_IN_POC_COLORS_HEADER], "========== Volume Colors by % of POC ==========");
 
 		uint16_t Position = 1;
@@ -1850,12 +1948,7 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 	{
 		delete rp_State;
 		rp_State = new s_VbPState;
-
-		for (int SubgraphIndex = 0; SubgraphIndex < VBP_NUM_LINE_SUBGRAPHS; ++SubgraphIndex)
-		{
-			for (int BarIndex = 0; BarIndex < sc.ArraySize; ++BarIndex)
-				sc.Subgraph[SubgraphIndex][BarIndex] = 0;
-		}
+		VbP_ClearLines(sc, 0);
 	}
 
 	s_VbPState& State = *rp_State;
@@ -1933,13 +2026,7 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 		// them from its anchor.
 		if (State.ProfileAnchor >= 0)
 		{
-			const int ClearFrom = (AnchorIndex >= 0 && AnchorIndex < State.ProfileAnchor) ? AnchorIndex : State.ProfileAnchor;
-
-			for (int SubgraphIndex = 0; SubgraphIndex < VBP_NUM_LINE_SUBGRAPHS; ++SubgraphIndex)
-			{
-				for (int BarIndex = ClearFrom; BarIndex < sc.ArraySize; ++BarIndex)
-					sc.Subgraph[SubgraphIndex][BarIndex] = 0;
-			}
+			VbP_ClearLines(sc, (AnchorIndex >= 0 && AnchorIndex < State.ProfileAnchor) ? AnchorIndex : State.ProfileAnchor);
 		}
 
 		State.ProfileAnchor = AnchorIndex;

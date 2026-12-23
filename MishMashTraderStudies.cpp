@@ -44,8 +44,9 @@ namespace study_RiskEntry {
 	each paired OCO with its own stop, or all covered by one common stop.
 	Execute 0.5X does the same with the stop twice as far from the entry, so the
 	same risk buys half the size, and the targets are R multiples of that wider stop.
-	Add 1, while in a position, buys (sells) 1 contract at market and Sierra Chart
-	adds it to the existing targets and stop (scale in). Reduce 1 takes 1 contract
+	Add 1, while in a position, buys (sells) 1 contract at market and, once it
+	fills, adds it to the target with the fewest contracts (the farthest on a tie)
+	and to the stop. Reduce 1 takes 1 contract
 	off the target with the most contracts and off the stop, then closes it at market.
 	If no swing qualifies, the lowest low / highest high of recent bars is used.
 
@@ -114,6 +115,7 @@ enum PersistentIntEnum : int
 	PI_SELECTED_DIRECTION = 6,
 	PI_ENTRY_DIRECTION = 7,
 	PI_WAS_IN_POSITION = 8,
+	PI_ADD_TARGETS_BEFORE = 9,  // the targets' total when Add 1 was sent, to see if Sierra Chart already grew them
 };
 
 enum PersistentDoubleEnum : int
@@ -126,6 +128,7 @@ enum PersistentDoubleEnum : int
 };
 
 const int PS_LAST_STATUS_TEXT = 1;  // persistent SCString key
+const int PI64_PENDING_ADD_ORDER = 1;  // persistent Int64 key: the Add 1 order waiting to fill, 0 if none
 
 enum TradeDirectionEnum : int
 {
@@ -767,9 +770,28 @@ struct s_RiskEntryTradingSettings
 };
 
 /*==========================================================================*/
-// Add 1: one contract at market on the position's side. Sierra Chart adds it to
-// the existing targets and stop (scale in), so no new bracket is placed. Needs a
-// working stop. Returns true if the order was accepted.
+// The total of the working targets' remaining contracts.
+int RiskEntry_GetTargetsTotal(SCStudyInterfaceRef sc, int PositionDirection)
+{
+	const BuySellEnum ExitSide = PositionDirection == DIRECTION_LONG ? BSE_SELL : BSE_BUY;
+	int Total = 0;
+
+	s_SCTradeOrder Order;
+	for (int Index = 0; sc.GetOrderByIndex(Index, Order) != SCTRADING_ORDER_ERROR; ++Index)
+	{
+		if (IsWorkingOrderStatus(Order.OrderStatusCode) && Order.BuySell == ExitSide && Order.OrderTypeAsInt == SCT_ORDERTYPE_LIMIT)
+			Total += static_cast<int>(Order.OrderQuantity - Order.FilledQuantity);
+	}
+
+	return Total;
+}
+
+/*==========================================================================*/
+// Add 1: one contract at market on the position's side, sent on its own with no
+// attached orders. When it fills, RiskEntry_GrowBracketAfterAdd adds it to the
+// bracket. Sierra Chart's scale in isn't used: on some charts it put the Trade
+// Window's attached orders on the add and rejected it. Needs a working stop.
+// Returns true if the order was accepted.
 bool RiskEntry_SubmitAdd(SCStudyInterfaceRef sc, int PositionDirection, const s_SCPositionData& PositionData)
 {
 	const int Quantity = static_cast<int>(fabs(PositionData.PositionQuantity));
@@ -781,11 +803,19 @@ bool RiskEntry_SubmitAdd(SCStudyInterfaceRef sc, int PositionDirection, const s_
 		return false;
 	}
 
-	const s_RiskEntryTradingSettings Restore(sc);
+	int64_t& r_PendingAddOrderID = sc.GetPersistentInt64(PI64_PENDING_ADD_ORDER);
+	if (r_PendingAddOrderID != 0)
+	{
+		sc.AddMessageToLog("Risk Entry: Add 1 not sent. The previous Add 1 hasn't filled yet.", 1);
+		return false;
+	}
 
-	sc.SupportTradingScaleIn = 1;
+	const int TargetsBefore = RiskEntry_GetTargetsTotal(sc, PositionDirection);
+
+	const s_RiskEntryTradingSettings Restore(sc);
+	sc.SupportTradingScaleIn = 0;
 	sc.SupportTradingScaleOut = 0;
-	sc.SupportAttachedOrdersForTrading = 1;
+	sc.SupportAttachedOrdersForTrading = 0;
 	sc.UseGUIAttachedOrderSetting = 0;
 	sc.CancelAllOrdersOnEntriesAndReversals = 0;
 	sc.AllowMultipleEntriesInSameDirection = 1;
@@ -793,22 +823,166 @@ bool RiskEntry_SubmitAdd(SCStudyInterfaceRef sc, int PositionDirection, const s_
 	sc.SupportReversals = 0;
 	sc.MaximumPositionAllowed = Quantity + 1;
 
+	const bool IsLong = PositionDirection == DIRECTION_LONG;
+
 	s_SCNewOrder NewOrder;
 	NewOrder.OrderQuantity = 1;
 	NewOrder.OrderType = SCT_ORDERTYPE_MARKET;
 	NewOrder.TimeInForce = SCT_TIF_GOOD_TILL_CANCELED;
 	NewOrder.TextTag = "Risk Entry Add";
-
-	const bool IsLong = PositionDirection == DIRECTION_LONG;
 	const int Result = static_cast<int>(IsLong ? sc.BuyEntry(NewOrder) : sc.SellEntry(NewOrder));
 
 	if (Result > 0)
+	{
+		r_PendingAddOrderID = static_cast<int64_t>(NewOrder.InternalOrderID);
+		sc.GetPersistentInt(PI_ADD_TARGETS_BEFORE) = TargetsBefore;
 		Message.Format("Risk Entry: sent Add 1 %s: position %d to %d", IsLong ? "Buy" : "Sell", Quantity, Quantity + 1);
+	}
 	else
 		Message.Format("Risk Entry: Add 1 order error. %s", sc.GetTradingErrorTextMessage(Result));
 
 	sc.AddMessageToLog(Message, Result > 0 ? 0 : 1);
 	return Result > 0;
+}
+
+/*==========================================================================*/
+// Once the Add 1 order has filled, adds its contract to the bracket:
+// - the target with the fewest contracts (the farthest from the entry on a tie)
+//   gets 1 more, and
+// - so does its stop (its own, or the common stop).
+// The stop grows after the fill, so it is never bigger than the position. If the
+// targets grew already (Sierra Chart scaled it in), nothing is changed. Called on
+// every update.
+void RiskEntry_GrowBracketAfterAdd(SCStudyInterfaceRef sc, int PositionDirection, const s_SCPositionData& PositionData)
+{
+	int64_t& r_PendingAddOrderID = sc.GetPersistentInt64(PI64_PENDING_ADD_ORDER);
+	if (r_PendingAddOrderID == 0)
+		return;
+
+	s_SCTradeOrder AddOrder;
+	if (sc.GetOrderByOrderID(static_cast<uint64_t>(r_PendingAddOrderID), AddOrder) == SCTRADING_ORDER_ERROR)
+	{
+		r_PendingAddOrderID = 0;
+		return;
+	}
+
+	if (IsWorkingOrderStatus(AddOrder.OrderStatusCode))
+		return;  // not filled yet
+
+	r_PendingAddOrderID = 0;
+
+	if (AddOrder.OrderStatusCode != SCT_OSC_FILLED)
+	{
+		sc.AddMessageToLog("Risk Entry: Add 1 order didn't fill, so the bracket wasn't changed.", 1);
+		return;
+	}
+
+	if (PositionDirection == 0)
+		return;
+
+	const BuySellEnum ExitSide = PositionDirection == DIRECTION_LONG ? BSE_SELL : BSE_BUY;
+	const double AveragePrice = PositionData.AveragePrice;
+
+	// The working targets (limit orders) and stops on the exit side. The order
+	// fields needed are kept, since Sierra Chart 2990+ orders can't be copied.
+	struct s_BracketOrder
+	{
+		uint64_t ID = 0;
+		uint64_t ParentID = 0;
+		double Price = 0.0;
+		double OrderQuantity = 0.0;
+		double FilledQuantity = 0.0;
+
+		void Set(const s_SCTradeOrder& Order)
+		{
+			ID = Order.InternalOrderID;
+			ParentID = Order.ParentInternalOrderID;
+			Price = Order.Price1;
+			OrderQuantity = Order.OrderQuantity;
+			FilledQuantity = Order.FilledQuantity;
+		}
+	};
+
+	s_SCTradeOrder Order;
+	s_BracketOrder Target;
+	bool HasTarget = false;
+	int TargetQuantity = 0;
+	int TargetsTotal = 0;
+	int NumStops = 0;
+	for (int Index = 0; sc.GetOrderByIndex(Index, Order) != SCTRADING_ORDER_ERROR; ++Index)
+	{
+		if (!IsWorkingOrderStatus(Order.OrderStatusCode) || Order.BuySell != ExitSide)
+			continue;
+
+		if (Order.OrderTypeAsInt == SCT_ORDERTYPE_STOP || Order.OrderTypeAsInt == SCT_ORDERTYPE_STOP_LIMIT)
+		{
+			++NumStops;
+			continue;
+		}
+
+		if (Order.OrderTypeAsInt != SCT_ORDERTYPE_LIMIT)
+			continue;
+
+		const int Remaining = static_cast<int>(Order.OrderQuantity - Order.FilledQuantity);
+		TargetsTotal += Remaining;
+		if (!HasTarget || Remaining < TargetQuantity
+			|| (Remaining == TargetQuantity && fabs(Order.Price1 - AveragePrice) > fabs(Target.Price - AveragePrice)))
+		{
+			Target.Set(Order);
+			TargetQuantity = Remaining;
+			HasTarget = true;
+		}
+	}
+
+	if (TargetsTotal > sc.GetPersistentInt(PI_ADD_TARGETS_BEFORE))
+		return;  // Sierra Chart already scaled it in
+
+	// The stop to grow: the only stop (a common stop), or the target's own stop,
+	// which was placed with it and has the same parent order.
+	s_BracketOrder Stop;
+	bool HasStop = false;
+	for (int Index = 0; sc.GetOrderByIndex(Index, Order) != SCTRADING_ORDER_ERROR; ++Index)
+	{
+		if (!IsWorkingOrderStatus(Order.OrderStatusCode) || Order.BuySell != ExitSide
+			|| (Order.OrderTypeAsInt != SCT_ORDERTYPE_STOP && Order.OrderTypeAsInt != SCT_ORDERTYPE_STOP_LIMIT))
+			continue;
+
+		if (NumStops == 1 || (HasTarget && Order.ParentInternalOrderID != 0 && Order.ParentInternalOrderID == Target.ParentID))
+		{
+			Stop.Set(Order);
+			HasStop = true;
+			break;
+		}
+	}
+
+	SCString Changes;
+	if (HasTarget)
+	{
+		s_SCNewOrder Modification;
+		Modification.InternalOrderID = Target.ID;
+		Modification.Price1 = Target.Price;
+		Modification.OrderQuantity = Target.OrderQuantity + 1;
+		sc.ModifyOrder(Modification);
+		Changes.Format("target %s x%d to x%d", sc.FormatGraphValue(Target.Price, sc.BaseGraphValueFormat).GetChars(), TargetQuantity, TargetQuantity + 1);
+	}
+
+	if (HasStop)
+	{
+		const int StopQuantity = static_cast<int>(Stop.OrderQuantity - Stop.FilledQuantity);
+		const int NewStopQuantity = StopQuantity + 1;
+
+		s_SCNewOrder Modification;
+		Modification.InternalOrderID = Stop.ID;
+		Modification.Price1 = Stop.Price;
+		Modification.OrderQuantity = Stop.FilledQuantity + NewStopQuantity;
+		sc.ModifyOrder(Modification);
+
+		Changes.AppendFormat("%sstop x%d to x%d", Changes.IsEmpty() ? "" : ", ", StopQuantity, NewStopQuantity);
+	}
+
+	SCString Message;
+	Message.Format("Risk Entry: Add 1 filled (%s)", Changes.IsEmpty() ? "no target or stop found" : Changes.GetChars());
+	sc.AddMessageToLog(Message, Changes.IsEmpty() ? 1 : 0);
 }
 
 /*==========================================================================*/
@@ -1398,6 +1572,11 @@ SCSFExport scsf_RiskEntry(SCStudyInterfaceRef sc)
 	sc.ReceiveKeyboardKeyEvents = 1;
 	sc.SupportKeyboardModifierStates = 1;
 
+	// Run as soon as an order or position changes, for the trade symbol too when it
+	// differs from the chart symbol, so Add 1's contract goes onto the bracket the
+	// moment it fills instead of at the next chart update.
+	sc.ReceiveNotificationsForChangesToOrdersPositionsForAnySymbol = 1;
+
 	// Selected side. Persistent variables start at 0 when the study or Chartbook loads, which means Long.
 	int& r_SelectedDirection = sc.GetPersistentInt(PI_SELECTED_DIRECTION);
 	if (r_SelectedDirection != DIRECTION_SHORT)
@@ -1532,14 +1711,19 @@ SCSFExport scsf_RiskEntry(SCStudyInterfaceRef sc)
 	// Read where the user has dragged the stop line (0 = following the swing).
 	double ManualStop = UseDraggableStopLines ? RiskEntry_ReadStopLine(sc, Direction) : 0.0;
 
+	if (InPosition)
+		RiskEntry_GrowBracketAfterAdd(sc, PositionDirection, PositionData);
+	else
+		sc.GetPersistentInt64(PI64_PENDING_ADD_ORDER) = 0;
+
 	if (AddRequested)
 	{
 		if (!Input_Enabled.GetYesNo())
 			sc.AddMessageToLog("Risk Entry: study is not enabled.", 1);
 		else if (!InPosition)
 			sc.AddMessageToLog("Risk Entry: Add 1 needs an open position.", 1);
-		else
-			RiskEntry_SubmitAdd(sc, PositionDirection, PositionData);
+		else if (RiskEntry_SubmitAdd(sc, PositionDirection, PositionData))
+			RiskEntry_GrowBracketAfterAdd(sc, PositionDirection, PositionData);  // a fill that came back at once goes onto the bracket now
 	}
 
 	if (ReduceRequested)
@@ -2867,8 +3051,10 @@ namespace study_AnchoredVbP {
 // Each row of the profile covers Ticks Per Bar ticks. In Volume mode the
 // row length is its volume and the POC and value area rows get their own
 // colors. In Delta mode the length is |Ask - Bid volume|, blue for positive
-// and red for negative, and rows under Threshold get a third color.
-// POC, VAH and VAL are also drawn as subgraphs from the anchor.
+// and red for negative, and rows under Threshold get a third color. Split
+// mode draws delta to the left of a centre line and volume to the right.
+// POC, VAH and VAL are also drawn as subgraphs from the anchor, and an
+// optional label names the profile above it, below it, or both.
 //
 // On a Trade DOM the profile can fill one of the DOM's General Purpose
 // columns instead of the chart's right edge.
@@ -2913,6 +3099,13 @@ enum VbPTextAlignmentEnum
 	VBP_TEXT_LEFT = 0,
 	VBP_TEXT_CENTER = 1,
 	VBP_TEXT_RIGHT = 2
+};
+
+enum VbPLabelPositionEnum
+{
+	VBP_LABEL_TOP = 0,
+	VBP_LABEL_BOTTOM = 1,
+	VBP_LABEL_TOP_AND_BOTTOM = 2
 };
 
 enum VbPLegProfileEnum
@@ -2971,7 +3164,11 @@ enum VbPInputEnum
 	VBP_IN_LEG_PROFILE = 52,
 	VBP_IN_ROTATION_HEADER = 53,
 	VBP_IN_DELTA_HEADER = 54,
-	VBP_IN_SPLIT_GAP = 55
+	VBP_IN_SPLIT_GAP = 55,
+	VBP_IN_LABELS_HEADER = 56,
+	VBP_IN_LABEL_POSITION = 57,
+	VBP_IN_CURRENT_LEG_LABEL = 58,
+	VBP_IN_PREVIOUS_LEG_LABEL = 59
 };
 
 // The inputs as listed on the Settings and Inputs tab, grouped under their
@@ -3003,6 +3200,9 @@ const int VBP_INPUT_DISPLAY_ORDER[] =
 	VBP_IN_NUMBERS_HEADER,
 	VBP_IN_SHOW_NUMBERS, VBP_IN_FONT_SIZE, VBP_IN_TEXT_ALIGNMENT, VBP_IN_BOLD,
 
+	VBP_IN_LABELS_HEADER,
+	VBP_IN_LABEL_POSITION, VBP_IN_CURRENT_LEG_LABEL, VBP_IN_PREVIOUS_LEG_LABEL,
+
 	VBP_IN_POC_COLORS_HEADER,
 	VBP_IN_COLOR_BY_PERCENT_OF_POC, VBP_IN_LOW_VOLUME_COLOR, VBP_IN_HIGH_VOLUME_COLOR,
 };
@@ -3023,7 +3223,8 @@ enum VbPSubgraphEnum
 	VBP_SG_TEXT_COLOR = 9,
 	VBP_SG_OUTLINE_COLOR = 10,
 	VBP_SG_ANCHOR_LINE = 11,
-	VBP_NUM_SUBGRAPHS = 12
+	VBP_SG_LABEL_COLOR = 12,
+	VBP_NUM_SUBGRAPHS = 13
 };
 
 const int VBP_NUM_LINE_SUBGRAPHS = 3;
@@ -3042,6 +3243,7 @@ const int VBP_MAX_PIVOTS = 32;
 const int VBP_MAX_DAY_STARTS = 256;  // covers the 250 day lookback limit
 
 const int VBP_PREVIOUS_LEG_GAP = 10;  // pixels between the two profiles
+const int VBP_LABEL_GAP = 4;  // pixels between a profile and its label
 const int VBP_MAX_ATR_LENGTH = 240;
 
 const int VBP_PERSISTENT_POINTER_STATE = 1;
@@ -3179,15 +3381,15 @@ struct s_VbPState
 	// the current profile's place.
 	bool PrevLegOnly = false;
 
-	// Number labels collected while drawing the bars and drawn after them,
-	// so no bar is painted over a label. Reused to avoid allocating.
-	struct s_Label
+	// The numbers collected while drawing the bars and written after them,
+	// so no bar is painted over a number. Reused to avoid allocating.
+	struct s_Number
 	{
 		int Top;
 		double Value;
 		COLORREF Color;
 	};
-	std::vector<s_Label> Labels;
+	std::vector<s_Number> Numbers;
 
 	// The last bar as of the previous call, to tell calls with no new trade
 	// apart from real updates.
@@ -3417,7 +3619,7 @@ void VbP_ApplyAnchorBar(SCStudyInterfaceRef sc, int BarIndex, s_VbPAnchorState& 
 }
 
 /*==========================================================================*/
-// Volatility scaled rotation.
+// Tick math, shared by the profile rows and the ATR.
 
 int VbP_ToTick(double Price, double TickSize)
 {
@@ -3431,6 +3633,9 @@ int64_t VbP_FloorDiv(int64_t Value, int64_t Divisor)
 		--Result;
 	return Result;
 }
+
+/*==========================================================================*/
+// Volatility scaled rotation.
 
 // One trade (or a whole bar read as one) into the 1-minute bars. A minute
 // is closed, and its true range counted, when the first trade of the next
@@ -3772,6 +3977,20 @@ bool VbP_GetDOMColumn(SCStudyInterfaceRef sc, int& r_Left, int& r_Right)
 	return r_Right - r_Left > 2;
 }
 
+// The chart's own text font (Arial is the ACSIL default), so the profile's
+// text matches the rest of the chart at the same point size.
+n_ACSIL::s_GraphicsFont VbP_ChartFont(SCStudyInterfaceRef sc, int Height, int Weight, bool Italic)
+{
+	n_ACSIL::s_GraphicsFont Font;
+	const SCString ChartFontFace = sc.GetChartTextFontFaceName();
+	if (!ChartFontFace.IsEmpty())
+		Font.m_FaceName = ChartFontFace;
+	Font.m_Height = Height;
+	Font.m_Weight = Weight;
+	Font.m_IsItalic = Italic;
+	return Font;
+}
+
 n_ACSIL::s_GraphicsColor VbP_Color(COLORREF Color)
 {
 	n_ACSIL::s_GraphicsColor GraphicsColor;
@@ -3779,10 +3998,40 @@ n_ACSIL::s_GraphicsColor VbP_Color(COLORREF Color)
 	return GraphicsColor;
 }
 
+// Writes a profile's label centred over it, above its top edge, below its
+// bottom edge, or both, as the Label Position input says.
+void VbP_DrawProfileLabel(SCStudyInterfaceRef sc, const char* Label, int Left, int Right, int TopY, int BottomY)
+{
+	if (Label == nullptr || Label[0] == '\0')
+		return;
+
+	// Small, italic and muted, so it names the profile without competing
+	// with the numbers in it.
+	sc.Graphics.SetTextFont(VbP_ChartFont(sc, sc.Input[VBP_IN_FONT_SIZE].GetInt(), FW_NORMAL, true));
+	sc.Graphics.SetBackgroundMode(TRANSPARENT);
+	sc.Graphics.SetTextColor(VbP_Color(sc.Subgraph[VBP_SG_LABEL_COLOR].PrimaryColor & 0xFFFFFF));
+	sc.Graphics.SetTextAlign(TA_CENTER | TA_TOP | TA_NOUPDATECP);
+
+	const SCString Text = Label;
+	const int X = (Left + Right) / 2;
+	const int Position = sc.Input[VBP_IN_LABEL_POSITION].GetIndex();
+
+	if (Position != VBP_LABEL_BOTTOM)
+		sc.Graphics.DrawTextAt(Text, X, TopY - VBP_LABEL_GAP - sc.Graphics.GetTextHeight());
+	if (Position != VBP_LABEL_TOP)
+		sc.Graphics.DrawTextAt(Text, X, BottomY + VBP_LABEL_GAP);
+
+	sc.Graphics.ResetTextFont();
+	sc.Graphics.ResetTextColor();
+	sc.Graphics.ResetBackgroundMode();
+	sc.Graphics.ResetTextAlign();
+}
+
 // Draws one profile from its rows, ExtraOffset pixels further left than the
-// position inputs put it. SplitVolumeRows, when not empty, are Split mode's
-// volume rows of their own size. Returns the width drawn, 0 if nothing.
-int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vector<s_VbPRow>& Rows, int TicksPerRow, const std::vector<s_VbPRow>& SplitVolumeRows, int SplitVolumeTicks, int ExtraOffset, bool AllowDOMColumn)
+// position inputs put it, with Label above or below it. SplitVolumeRows,
+// when not empty, are Split mode's volume rows of their own size. Returns
+// the width drawn, 0 if nothing.
+int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vector<s_VbPRow>& Rows, int TicksPerRow, const std::vector<s_VbPRow>& SplitVolumeRows, int SplitVolumeTicks, int ExtraOffset, bool AllowDOMColumn, const char* Label)
 {
 	if (Rows.empty())
 		return 0;
@@ -3956,15 +4205,6 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 		sc.Graphics.SetBrush(HollowBrush);
 	}
 
-	n_ACSIL::s_GraphicsFont Font;
-	// The chart's own text font (Arial is the ACSIL default), so the numbers
-	// match the rest of the chart at the same point size.
-	const SCString ChartFontFace = sc.GetChartTextFontFaceName();
-	if (!ChartFontFace.IsEmpty())
-		Font.m_FaceName = ChartFontFace;
-	Font.m_Height = FontSize;
-	Font.m_Weight = Bold ? FW_BOLD : FW_NORMAL;
-
 	// Text is anchored at a point on the row's middle, so each row's number
 	// stays on its own row. In Split mode only delta rows get numbers, which
 	// sit right-aligned against the centre line.
@@ -3987,7 +4227,7 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 
 	if (ShowNumbers)
 	{
-		sc.Graphics.SetTextFont(Font);
+		sc.Graphics.SetTextFont(VbP_ChartFont(sc, FontSize, Bold ? FW_BOLD : FW_NORMAL, false));
 		sc.Graphics.SetBackgroundMode(TRANSPARENT);
 		sc.Graphics.SetTextAlign(TextAlign);
 		TextHeight = sc.Graphics.GetTextHeight();
@@ -4089,11 +4329,11 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 	if (Translucent)
 		sc.Graphics.SetMixMode(R2_MERGEPEN);
 
-	p_State->Labels.clear();
+	p_State->Numbers.clear();
 
 	// Rows run from the lowest price up, so up the screen. Rows below the
 	// region are skipped and the loop stops at the first row above it.
-	const bool WantLabels = ShowNumbers && TextHeight > 0;
+	const bool WantNumbers = ShowNumbers && TextHeight > 0;
 
 	auto DrawRows = [&](const std::vector<s_VbPRow>& RowSet, int RowTicks, bool DrawVolume, bool DrawDelta)
 	{
@@ -4126,7 +4366,7 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 
 			// Centred on its own row. On rows shorter than the text, numbers
 			// overlap their neighbours rather than drifting off their bars.
-			const int LabelTop = (RowTop + RowBottom - TextHeight) / 2;
+			const int NumberTop = (RowTop + RowBottom - TextHeight) / 2;
 
 			if (DrawVolume && Row.Volume > 0)
 			{
@@ -4168,8 +4408,8 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 				}
 
 				// In Split mode only the delta side gets numbers.
-				if (WantLabels && !SplitMode)
-					p_State->Labels.push_back({LabelTop, Row.Volume, TintedTextColor(Color)});
+				if (WantNumbers && !SplitMode)
+					p_State->Numbers.push_back({NumberTop, Row.Volume, TintedTextColor(Color)});
 			}
 
 			if (DrawDelta && Row.Delta != 0)
@@ -4199,15 +4439,15 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 				if (Length > 0)
 					DrawBar(Axis - Length, Axis, Top, Bottom, Color, Boxed);
 
-				if (WantLabels && !BelowThreshold)
+				if (WantNumbers && !BelowThreshold)
 				{
 					// The second color of the delta color subgraph, or the tinted
 					// Text Color if that was left at black.
-					COLORREF LabelColor = sc.Subgraph[DeltaColorSubgraph].SecondaryColor & 0xFFFFFF;
-					if (LabelColor == 0)
-						LabelColor = TintedTextColor(Color);
+					COLORREF NumberColor = sc.Subgraph[DeltaColorSubgraph].SecondaryColor & 0xFFFFFF;
+					if (NumberColor == 0)
+						NumberColor = TintedTextColor(Color);
 
-					p_State->Labels.push_back({LabelTop, Row.Delta, LabelColor});
+					p_State->Numbers.push_back({NumberTop, Row.Delta, NumberColor});
 				}
 			}
 		}
@@ -4226,21 +4466,21 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 	COLORREF CurrentTextColor = 0;
 	bool HasTextColor = false;
 
-	for (const auto& Label : p_State->Labels)
+	for (const auto& Number : p_State->Numbers)
 	{
-		if (Label.Top + TextHeight < RegionTop || Label.Top > RegionBottom)
+		if (Number.Top + TextHeight < RegionTop || Number.Top > RegionBottom)
 			continue;
 
-		if (!HasTextColor || Label.Color != CurrentTextColor)
+		if (!HasTextColor || Number.Color != CurrentTextColor)
 		{
-			sc.Graphics.SetTextColor(VbP_Color(Label.Color));
-			CurrentTextColor = Label.Color;
+			sc.Graphics.SetTextColor(VbP_Color(Number.Color));
+			CurrentTextColor = Number.Color;
 			HasTextColor = true;
 		}
 
 		SCString Text;
-		Text.Format("%.0f", Label.Value);
-		sc.Graphics.DrawTextAt(Text, TextX, Label.Top);
+		Text.Format("%.0f", Number.Value);
+		sc.Graphics.DrawTextAt(Text, TextX, Number.Top);
 	}
 
 	if (Translucent)
@@ -4257,6 +4497,19 @@ int VbP_DrawRowSets(SCStudyInterfaceRef sc, s_VbPState* p_State, const std::vect
 		sc.Graphics.ResetTextAlign();
 	}
 
+	// The profile's top and bottom edges, over every row drawn.
+	int LowTick = Rows.front().LowTick;
+	int HighTick = Rows.back().LowTick + TicksPerRow;
+	if (SeparateVolumeRows)
+	{
+		if (VolumeRowSet.front().LowTick < LowTick)
+			LowTick = VolumeRowSet.front().LowTick;
+		if (VolumeRowSet.back().LowTick + VolumeTicks > HighTick)
+			HighTick = VolumeRowSet.back().LowTick + VolumeTicks;
+	}
+
+	VbP_DrawProfileLabel(sc, Label, Left, Right, RowEdgeY(HighTick), RowEdgeY(LowTick));
+
 	return Width;
 }
 
@@ -4270,10 +4523,13 @@ void VbP_DrawProfile(HWND WindowHandle, HDC DeviceContext, SCStudyInterfaceRef s
 	if (p_State == nullptr || sc.TickSize <= 0)
 		return;
 
+	const char* CurrentLabel = sc.Input[VBP_IN_CURRENT_LEG_LABEL].GetString();
+	const char* PreviousLabel = sc.Input[VBP_IN_PREVIOUS_LEG_LABEL].GetString();
+
 	if (p_State->PrevLegOnly)
 	{
 		VbP_DrawRowSets(sc, p_State, p_State->PrevRows, p_State->TicksPerRow,
-			p_State->PrevVolumeRows, p_State->VolumeTicksPerRow, 0, true);
+			p_State->PrevVolumeRows, p_State->VolumeTicksPerRow, 0, true, PreviousLabel);
 		return;
 	}
 
@@ -4287,11 +4543,11 @@ void VbP_DrawProfile(HWND WindowHandle, HDC DeviceContext, SCStudyInterfaceRef s
 	if (!InDOMColumn && !p_State->PrevRows.empty())
 	{
 		PreviousWidth = VbP_DrawRowSets(sc, p_State, p_State->PrevRows, p_State->TicksPerRow,
-			p_State->PrevVolumeRows, p_State->VolumeTicksPerRow, 0, false);
+			p_State->PrevVolumeRows, p_State->VolumeTicksPerRow, 0, false, PreviousLabel);
 	}
 
 	VbP_DrawRowSets(sc, p_State, p_State->Rows, p_State->TicksPerRow, p_State->VolumeRows, p_State->VolumeTicksPerRow,
-		PreviousWidth > 0 ? PreviousWidth + VBP_PREVIOUS_LEG_GAP : 0, true);
+		PreviousWidth > 0 ? PreviousWidth + VBP_PREVIOUS_LEG_GAP : 0, true, CurrentLabel);
 }
 
 /*==========================================================================*/
@@ -4390,6 +4646,16 @@ int VbP_UpdateAnchorLine(SCStudyInterfaceRef sc, SCInputRef Input_AnchorDateTime
 }
 
 /*==========================================================================*/
+// Zeroes the POC, VAH and VAL lines from FromIndex to the last bar.
+void VbP_ClearLines(SCStudyInterfaceRef sc, int FromIndex)
+{
+	for (int SubgraphIndex = 0; SubgraphIndex < VBP_NUM_LINE_SUBGRAPHS; ++SubgraphIndex)
+	{
+		for (int BarIndex = FromIndex; BarIndex < sc.ArraySize; ++BarIndex)
+			sc.Subgraph[SubgraphIndex][BarIndex] = 0;
+	}
+}
+
 // A header row in the inputs list: a name and no setting.
 void VbP_SetHeaderInput(SCInputRef Input, const char* Name)
 {
@@ -4478,6 +4744,9 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 
 		sc.Subgraph[VBP_SG_OUTLINE_COLOR].Name = "Profile: Outline Color";
 		sc.Subgraph[VBP_SG_OUTLINE_COLOR].PrimaryColor = RGB(30, 30, 30);
+
+		sc.Subgraph[VBP_SG_LABEL_COLOR].Name = "Profile: Label Color";
+		sc.Subgraph[VBP_SG_LABEL_COLOR].PrimaryColor = RGB(140, 146, 165);
 
 		Subgraph_AnchorLine.Name = "Manual Line: Anchor Line";
 		Subgraph_AnchorLine.PrimaryColor = RGB(110, 110, 120);
@@ -4632,6 +4901,18 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 		sc.Input[VBP_IN_BOLD].Name = "Bold Text";
 		sc.Input[VBP_IN_BOLD].SetYesNo(false);
 
+		// Labels: the profile's name above or below it. Empty = no label.
+
+		sc.Input[VBP_IN_LABEL_POSITION].Name = "Label Position";
+		sc.Input[VBP_IN_LABEL_POSITION].SetCustomInputStrings("Top;Bottom;Top & Bottom");
+		sc.Input[VBP_IN_LABEL_POSITION].SetCustomInputIndex(VBP_LABEL_TOP_AND_BOTTOM);
+
+		sc.Input[VBP_IN_CURRENT_LEG_LABEL].Name = "Current Leg Label";
+		sc.Input[VBP_IN_CURRENT_LEG_LABEL].SetString("Current Leg");
+
+		sc.Input[VBP_IN_PREVIOUS_LEG_LABEL].Name = "Previous Leg Label";
+		sc.Input[VBP_IN_PREVIOUS_LEG_LABEL].SetString("Previous Leg");
+
 		// Volume Colors by % of POC: a fade from the low color (0%) to the
 		// high color (100%).
 
@@ -4654,6 +4935,7 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 		VbP_SetHeaderInput(sc.Input[VBP_IN_POSITION_HEADER], "========== Position ==========");
 		VbP_SetHeaderInput(sc.Input[VBP_IN_BAR_STYLE_HEADER], "========== Bar Style ==========");
 		VbP_SetHeaderInput(sc.Input[VBP_IN_NUMBERS_HEADER], "========== Numbers ==========");
+		VbP_SetHeaderInput(sc.Input[VBP_IN_LABELS_HEADER], "========== Labels ==========");
 		VbP_SetHeaderInput(sc.Input[VBP_IN_POC_COLORS_HEADER], "========== Volume Colors by % of POC ==========");
 
 		uint16_t Position = 1;
@@ -4696,12 +4978,7 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 	{
 		delete rp_State;
 		rp_State = new s_VbPState;
-
-		for (int SubgraphIndex = 0; SubgraphIndex < VBP_NUM_LINE_SUBGRAPHS; ++SubgraphIndex)
-		{
-			for (int BarIndex = 0; BarIndex < sc.ArraySize; ++BarIndex)
-				sc.Subgraph[SubgraphIndex][BarIndex] = 0;
-		}
+		VbP_ClearLines(sc, 0);
 	}
 
 	s_VbPState& State = *rp_State;
@@ -4779,13 +5056,7 @@ SCSFExport scsf_VolumeByPrice(SCStudyInterfaceRef sc)
 		// them from its anchor.
 		if (State.ProfileAnchor >= 0)
 		{
-			const int ClearFrom = (AnchorIndex >= 0 && AnchorIndex < State.ProfileAnchor) ? AnchorIndex : State.ProfileAnchor;
-
-			for (int SubgraphIndex = 0; SubgraphIndex < VBP_NUM_LINE_SUBGRAPHS; ++SubgraphIndex)
-			{
-				for (int BarIndex = ClearFrom; BarIndex < sc.ArraySize; ++BarIndex)
-					sc.Subgraph[SubgraphIndex][BarIndex] = 0;
-			}
+			VbP_ClearLines(sc, (AnchorIndex >= 0 && AnchorIndex < State.ProfileAnchor) ? AnchorIndex : State.ProfileAnchor);
 		}
 
 		State.ProfileAnchor = AnchorIndex;

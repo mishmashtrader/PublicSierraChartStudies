@@ -52,7 +52,7 @@ It reads each trade once, so it costs very little. At 0 (the default), nothing e
 
 ## Inputs
 
-On the Settings and Inputs tab the inputs are grouped under header rows: Anchor, Rotation, Profile, Delta, Split Mode, Position, Bar Style, Numbers, and Volume Colors by % of POC. The header rows hold no setting.
+On the Settings and Inputs tab the inputs are grouped under header rows: Anchor, Rotation, Profile, Delta, Split Mode, Position, Bar Style, Numbers, Labels, and Volume Colors by % of POC. The header rows hold no setting.
 
 | Input | Default | Notes |
 |---|---|---|
@@ -91,11 +91,15 @@ On the Settings and Inputs tab the inputs are grouped under header rows: Anchor,
 | **Numbers** | | |
 | Show Numbers | Yes | Volume or signed delta inside the bars; they overlap where bars are thinner than the text. Split mode shows delta numbers only. |
 | Font Size, Text Alignment, Bold Text | 8, Right, No | Numbers use the chart's text font. On delta bars over the threshold they take the second color of the delta color; elsewhere the Text Color tinted toward the bar's color. |
+| **Labels** | | |
+| Label Position | Top & Bottom | Top, Bottom, or Top & Bottom of the profile. Labels are centred on the profile, in small muted italics. |
+| Current Leg Label | Current Leg | Text that names the profile, such as "RTH" or "Week". Empty = no label. With Current + Previous Leg, this one goes on the current leg. |
+| Previous Leg Label | Previous Leg | The previous leg's label, used with Current + Previous Leg and Previous Leg Only. |
 | **Volume Colors by % of POC** | | |
 | Color Volume Bars by % of POC | No | Volume and Split modes. Each volume bar fades from the low color to the high color by its volume as a percentage of the POC's. |
 | Low Volume Color (0% of POC), High Volume Color (100% of POC) | dark grey, near-white | |
 
-The other profile colors (delta, value area, POC, text and outline) are in the Subgraphs tab, under names starting with "Profile:". The two delta colors each have a second color, which is the text color for numbers on those bars. The anchor line's color, width and style are the "Manual Line: Anchor Line" subgraph, a thin dotted grey by default.
+The other profile colors (delta, value area, POC, text, outline and label) are in the Subgraphs tab, under names starting with "Profile:". The two delta colors each have a second color, which is the text color for numbers on those bars. The anchor line's color, width and style are the "Manual Line: Anchor Line" subgraph, a thin dotted grey by default.
 
 ## On the Trade DOM
 

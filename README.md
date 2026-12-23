@@ -62,9 +62,9 @@ Hotkeys drive it (Ctrl+Shift plus a letter by default, all set in the inputs):
 - **Change Direction** (Ctrl+Shift+J) switches between **LONG** and **SHORT**. It starts as LONG every time the study or Chartbook loads. The status box shows the current side.
 - **Execute** (Ctrl+Shift+E) sends the order for the selected side.
 - **Execute 0.5X** (Ctrl+Shift+X) does the same with the stop twice as far from the entry as the stop line. The risk amount stays the same, so you get half the size, rounded down (5 contracts becomes 2), and the targets are R multiples of the wider stop. If Execute would send only 1 contract, 0.5X refuses the entry. The status box shows the normal plan only; the Message Log line says "Buy 0.5X" or "Sell 0.5X".
-- **Add 1** (Ctrl+Shift+K) works only while you're in a position with a working stop. It buys (long) or sells (short) 1 contract at market, and Sierra adds it to your existing targets and stop (scale in), so no new bracket is placed and the stop and targets stay where you have them. Size isn't checked against the Risk Amount.
+- **Add 1** (Ctrl+Shift+K) works only while you're in a position with a working stop. It buys (long) or sells (short) 1 contract at market on its own, with no attached orders. Once it fills, the target with the fewest contracts (the farthest from the entry on a tie) gets 1 more, and so does its stop, so no new bracket is placed and the stop and targets stay where you have them. The stop grows only after the fill, so it's never bigger than the position. The study does this itself because Sierra's scale in failed on some charts. Size isn't checked against the Risk Amount.
 - **Reduce 1** (Ctrl+Shift+M) takes 1 contract off the bracket, then closes it at market. The target with the most contracts loses 1 (the nearest one on a tie), and so does its own stop, or a common stop is set to the new position size. When every target has 1 contract, the nearest target is moved to the market so it fills, like a target being hit; nothing is canceled, because canceling one order of a Stop All bracket cancels every stop. The bracket changes first, so the stop is never bigger than the position. The study does this itself because Sierra doesn't scale the bracket out for an order sent by a study. It refuses on a 1-contract position: flatten that instead.
-- Which target Add 1 grows is Sierra's choice. The Trade Copier copies whichever target changed, for Add 1 and Reduce 1, so the follower matches.
+- The Trade Copier copies whichever target changed, for Add 1 and Reduce 1, so the follower matches.
 
 Execute sends one market order with 4 OCO brackets:
 
@@ -356,7 +356,7 @@ It reads each trade once, so it costs very little. At 0 (the default), nothing e
 
 ### Inputs
 
-On the Settings and Inputs tab the inputs are grouped under header rows: Anchor, Rotation, Profile, Delta, Split Mode, Position, Bar Style, Numbers, and Volume Colors by % of POC. The header rows hold no setting.
+On the Settings and Inputs tab the inputs are grouped under header rows: Anchor, Rotation, Profile, Delta, Split Mode, Position, Bar Style, Numbers, Labels, and Volume Colors by % of POC. The header rows hold no setting.
 
 | Input | Default | Notes |
 |---|---|---|
@@ -395,11 +395,15 @@ On the Settings and Inputs tab the inputs are grouped under header rows: Anchor,
 | **Numbers** | | |
 | Show Numbers | Yes | Volume or signed delta inside the bars; they overlap where bars are thinner than the text. Split mode shows delta numbers only. |
 | Font Size, Text Alignment, Bold Text | 8, Right, No | Numbers use the chart's text font. On delta bars over the threshold they take the second color of the delta color; elsewhere the Text Color tinted toward the bar's color. |
+| **Labels** | | |
+| Label Position | Top & Bottom | Top, Bottom, or Top & Bottom of the profile. Labels are centred on the profile, in small muted italics. |
+| Current Leg Label | Current Leg | Text that names the profile, such as "RTH" or "Week". Empty = no label. With Current + Previous Leg, this one goes on the current leg. |
+| Previous Leg Label | Previous Leg | The previous leg's label, used with Current + Previous Leg and Previous Leg Only. |
 | **Volume Colors by % of POC** | | |
 | Color Volume Bars by % of POC | No | Volume and Split modes. Each volume bar fades from the low color to the high color by its volume as a percentage of the POC's. |
 | Low Volume Color (0% of POC), High Volume Color (100% of POC) | dark grey, near-white | |
 
-The other profile colors (delta, value area, POC, text and outline) are in the Subgraphs tab, under names starting with "Profile:". The two delta colors each have a second color, which is the text color for numbers on those bars. The anchor line's color, width and style are the "Manual Line: Anchor Line" subgraph, a thin dotted grey by default.
+The other profile colors (delta, value area, POC, text, outline and label) are in the Subgraphs tab, under names starting with "Profile:". The two delta colors each have a second color, which is the text color for numbers on those bars. The anchor line's color, width and style are the "Manual Line: Anchor Line" subgraph, a thin dotted grey by default.
 
 ### On the Trade DOM
 

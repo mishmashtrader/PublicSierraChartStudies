@@ -23,8 +23,9 @@ SCDLLName("MishMashTrader Studies: Risk Entry")
 	each paired OCO with its own stop, or all covered by one common stop.
 	Execute 0.5X does the same with the stop twice as far from the entry, so the
 	same risk buys half the size, and the targets are R multiples of that wider stop.
-	Add 1, while in a position, buys (sells) 1 contract at market and Sierra Chart
-	adds it to the existing targets and stop (scale in). Reduce 1 takes 1 contract
+	Add 1, while in a position, buys (sells) 1 contract at market and, once it
+	fills, adds it to the target with the fewest contracts (the farthest on a tie)
+	and to the stop. Reduce 1 takes 1 contract
 	off the target with the most contracts and off the stop, then closes it at market.
 	If no swing qualifies, the lowest low / highest high of recent bars is used.
 
@@ -93,6 +94,7 @@ enum PersistentIntEnum : int
 	PI_SELECTED_DIRECTION = 6,
 	PI_ENTRY_DIRECTION = 7,
 	PI_WAS_IN_POSITION = 8,
+	PI_ADD_TARGETS_BEFORE = 9,  // the targets' total when Add 1 was sent, to see if Sierra Chart already grew them
 };
 
 enum PersistentDoubleEnum : int
@@ -105,6 +107,7 @@ enum PersistentDoubleEnum : int
 };
 
 const int PS_LAST_STATUS_TEXT = 1;  // persistent SCString key
+const int PI64_PENDING_ADD_ORDER = 1;  // persistent Int64 key: the Add 1 order waiting to fill, 0 if none
 
 enum TradeDirectionEnum : int
 {
@@ -746,9 +749,28 @@ struct s_RiskEntryTradingSettings
 };
 
 /*==========================================================================*/
-// Add 1: one contract at market on the position's side. Sierra Chart adds it to
-// the existing targets and stop (scale in), so no new bracket is placed. Needs a
-// working stop. Returns true if the order was accepted.
+// The total of the working targets' remaining contracts.
+int RiskEntry_GetTargetsTotal(SCStudyInterfaceRef sc, int PositionDirection)
+{
+	const BuySellEnum ExitSide = PositionDirection == DIRECTION_LONG ? BSE_SELL : BSE_BUY;
+	int Total = 0;
+
+	s_SCTradeOrder Order;
+	for (int Index = 0; sc.GetOrderByIndex(Index, Order) != SCTRADING_ORDER_ERROR; ++Index)
+	{
+		if (IsWorkingOrderStatus(Order.OrderStatusCode) && Order.BuySell == ExitSide && Order.OrderTypeAsInt == SCT_ORDERTYPE_LIMIT)
+			Total += static_cast<int>(Order.OrderQuantity - Order.FilledQuantity);
+	}
+
+	return Total;
+}
+
+/*==========================================================================*/
+// Add 1: one contract at market on the position's side, sent on its own with no
+// attached orders. When it fills, RiskEntry_GrowBracketAfterAdd adds it to the
+// bracket. Sierra Chart's scale in isn't used: on some charts it put the Trade
+// Window's attached orders on the add and rejected it. Needs a working stop.
+// Returns true if the order was accepted.
 bool RiskEntry_SubmitAdd(SCStudyInterfaceRef sc, int PositionDirection, const s_SCPositionData& PositionData)
 {
 	const int Quantity = static_cast<int>(fabs(PositionData.PositionQuantity));
@@ -760,11 +782,19 @@ bool RiskEntry_SubmitAdd(SCStudyInterfaceRef sc, int PositionDirection, const s_
 		return false;
 	}
 
-	const s_RiskEntryTradingSettings Restore(sc);
+	int64_t& r_PendingAddOrderID = sc.GetPersistentInt64(PI64_PENDING_ADD_ORDER);
+	if (r_PendingAddOrderID != 0)
+	{
+		sc.AddMessageToLog("Risk Entry: Add 1 not sent. The previous Add 1 hasn't filled yet.", 1);
+		return false;
+	}
 
-	sc.SupportTradingScaleIn = 1;
+	const int TargetsBefore = RiskEntry_GetTargetsTotal(sc, PositionDirection);
+
+	const s_RiskEntryTradingSettings Restore(sc);
+	sc.SupportTradingScaleIn = 0;
 	sc.SupportTradingScaleOut = 0;
-	sc.SupportAttachedOrdersForTrading = 1;
+	sc.SupportAttachedOrdersForTrading = 0;
 	sc.UseGUIAttachedOrderSetting = 0;
 	sc.CancelAllOrdersOnEntriesAndReversals = 0;
 	sc.AllowMultipleEntriesInSameDirection = 1;
@@ -772,22 +802,166 @@ bool RiskEntry_SubmitAdd(SCStudyInterfaceRef sc, int PositionDirection, const s_
 	sc.SupportReversals = 0;
 	sc.MaximumPositionAllowed = Quantity + 1;
 
+	const bool IsLong = PositionDirection == DIRECTION_LONG;
+
 	s_SCNewOrder NewOrder;
 	NewOrder.OrderQuantity = 1;
 	NewOrder.OrderType = SCT_ORDERTYPE_MARKET;
 	NewOrder.TimeInForce = SCT_TIF_GOOD_TILL_CANCELED;
 	NewOrder.TextTag = "Risk Entry Add";
-
-	const bool IsLong = PositionDirection == DIRECTION_LONG;
 	const int Result = static_cast<int>(IsLong ? sc.BuyEntry(NewOrder) : sc.SellEntry(NewOrder));
 
 	if (Result > 0)
+	{
+		r_PendingAddOrderID = static_cast<int64_t>(NewOrder.InternalOrderID);
+		sc.GetPersistentInt(PI_ADD_TARGETS_BEFORE) = TargetsBefore;
 		Message.Format("Risk Entry: sent Add 1 %s: position %d to %d", IsLong ? "Buy" : "Sell", Quantity, Quantity + 1);
+	}
 	else
 		Message.Format("Risk Entry: Add 1 order error. %s", sc.GetTradingErrorTextMessage(Result));
 
 	sc.AddMessageToLog(Message, Result > 0 ? 0 : 1);
 	return Result > 0;
+}
+
+/*==========================================================================*/
+// Once the Add 1 order has filled, adds its contract to the bracket:
+// - the target with the fewest contracts (the farthest from the entry on a tie)
+//   gets 1 more, and
+// - so does its stop (its own, or the common stop).
+// The stop grows after the fill, so it is never bigger than the position. If the
+// targets grew already (Sierra Chart scaled it in), nothing is changed. Called on
+// every update.
+void RiskEntry_GrowBracketAfterAdd(SCStudyInterfaceRef sc, int PositionDirection, const s_SCPositionData& PositionData)
+{
+	int64_t& r_PendingAddOrderID = sc.GetPersistentInt64(PI64_PENDING_ADD_ORDER);
+	if (r_PendingAddOrderID == 0)
+		return;
+
+	s_SCTradeOrder AddOrder;
+	if (sc.GetOrderByOrderID(static_cast<uint64_t>(r_PendingAddOrderID), AddOrder) == SCTRADING_ORDER_ERROR)
+	{
+		r_PendingAddOrderID = 0;
+		return;
+	}
+
+	if (IsWorkingOrderStatus(AddOrder.OrderStatusCode))
+		return;  // not filled yet
+
+	r_PendingAddOrderID = 0;
+
+	if (AddOrder.OrderStatusCode != SCT_OSC_FILLED)
+	{
+		sc.AddMessageToLog("Risk Entry: Add 1 order didn't fill, so the bracket wasn't changed.", 1);
+		return;
+	}
+
+	if (PositionDirection == 0)
+		return;
+
+	const BuySellEnum ExitSide = PositionDirection == DIRECTION_LONG ? BSE_SELL : BSE_BUY;
+	const double AveragePrice = PositionData.AveragePrice;
+
+	// The working targets (limit orders) and stops on the exit side. The order
+	// fields needed are kept, since Sierra Chart 2990+ orders can't be copied.
+	struct s_BracketOrder
+	{
+		uint64_t ID = 0;
+		uint64_t ParentID = 0;
+		double Price = 0.0;
+		double OrderQuantity = 0.0;
+		double FilledQuantity = 0.0;
+
+		void Set(const s_SCTradeOrder& Order)
+		{
+			ID = Order.InternalOrderID;
+			ParentID = Order.ParentInternalOrderID;
+			Price = Order.Price1;
+			OrderQuantity = Order.OrderQuantity;
+			FilledQuantity = Order.FilledQuantity;
+		}
+	};
+
+	s_SCTradeOrder Order;
+	s_BracketOrder Target;
+	bool HasTarget = false;
+	int TargetQuantity = 0;
+	int TargetsTotal = 0;
+	int NumStops = 0;
+	for (int Index = 0; sc.GetOrderByIndex(Index, Order) != SCTRADING_ORDER_ERROR; ++Index)
+	{
+		if (!IsWorkingOrderStatus(Order.OrderStatusCode) || Order.BuySell != ExitSide)
+			continue;
+
+		if (Order.OrderTypeAsInt == SCT_ORDERTYPE_STOP || Order.OrderTypeAsInt == SCT_ORDERTYPE_STOP_LIMIT)
+		{
+			++NumStops;
+			continue;
+		}
+
+		if (Order.OrderTypeAsInt != SCT_ORDERTYPE_LIMIT)
+			continue;
+
+		const int Remaining = static_cast<int>(Order.OrderQuantity - Order.FilledQuantity);
+		TargetsTotal += Remaining;
+		if (!HasTarget || Remaining < TargetQuantity
+			|| (Remaining == TargetQuantity && fabs(Order.Price1 - AveragePrice) > fabs(Target.Price - AveragePrice)))
+		{
+			Target.Set(Order);
+			TargetQuantity = Remaining;
+			HasTarget = true;
+		}
+	}
+
+	if (TargetsTotal > sc.GetPersistentInt(PI_ADD_TARGETS_BEFORE))
+		return;  // Sierra Chart already scaled it in
+
+	// The stop to grow: the only stop (a common stop), or the target's own stop,
+	// which was placed with it and has the same parent order.
+	s_BracketOrder Stop;
+	bool HasStop = false;
+	for (int Index = 0; sc.GetOrderByIndex(Index, Order) != SCTRADING_ORDER_ERROR; ++Index)
+	{
+		if (!IsWorkingOrderStatus(Order.OrderStatusCode) || Order.BuySell != ExitSide
+			|| (Order.OrderTypeAsInt != SCT_ORDERTYPE_STOP && Order.OrderTypeAsInt != SCT_ORDERTYPE_STOP_LIMIT))
+			continue;
+
+		if (NumStops == 1 || (HasTarget && Order.ParentInternalOrderID != 0 && Order.ParentInternalOrderID == Target.ParentID))
+		{
+			Stop.Set(Order);
+			HasStop = true;
+			break;
+		}
+	}
+
+	SCString Changes;
+	if (HasTarget)
+	{
+		s_SCNewOrder Modification;
+		Modification.InternalOrderID = Target.ID;
+		Modification.Price1 = Target.Price;
+		Modification.OrderQuantity = Target.OrderQuantity + 1;
+		sc.ModifyOrder(Modification);
+		Changes.Format("target %s x%d to x%d", sc.FormatGraphValue(Target.Price, sc.BaseGraphValueFormat).GetChars(), TargetQuantity, TargetQuantity + 1);
+	}
+
+	if (HasStop)
+	{
+		const int StopQuantity = static_cast<int>(Stop.OrderQuantity - Stop.FilledQuantity);
+		const int NewStopQuantity = StopQuantity + 1;
+
+		s_SCNewOrder Modification;
+		Modification.InternalOrderID = Stop.ID;
+		Modification.Price1 = Stop.Price;
+		Modification.OrderQuantity = Stop.FilledQuantity + NewStopQuantity;
+		sc.ModifyOrder(Modification);
+
+		Changes.AppendFormat("%sstop x%d to x%d", Changes.IsEmpty() ? "" : ", ", StopQuantity, NewStopQuantity);
+	}
+
+	SCString Message;
+	Message.Format("Risk Entry: Add 1 filled (%s)", Changes.IsEmpty() ? "no target or stop found" : Changes.GetChars());
+	sc.AddMessageToLog(Message, Changes.IsEmpty() ? 1 : 0);
 }
 
 /*==========================================================================*/
@@ -1377,6 +1551,11 @@ SCSFExport scsf_RiskEntry(SCStudyInterfaceRef sc)
 	sc.ReceiveKeyboardKeyEvents = 1;
 	sc.SupportKeyboardModifierStates = 1;
 
+	// Run as soon as an order or position changes, for the trade symbol too when it
+	// differs from the chart symbol, so Add 1's contract goes onto the bracket the
+	// moment it fills instead of at the next chart update.
+	sc.ReceiveNotificationsForChangesToOrdersPositionsForAnySymbol = 1;
+
 	// Selected side. Persistent variables start at 0 when the study or Chartbook loads, which means Long.
 	int& r_SelectedDirection = sc.GetPersistentInt(PI_SELECTED_DIRECTION);
 	if (r_SelectedDirection != DIRECTION_SHORT)
@@ -1511,14 +1690,19 @@ SCSFExport scsf_RiskEntry(SCStudyInterfaceRef sc)
 	// Read where the user has dragged the stop line (0 = following the swing).
 	double ManualStop = UseDraggableStopLines ? RiskEntry_ReadStopLine(sc, Direction) : 0.0;
 
+	if (InPosition)
+		RiskEntry_GrowBracketAfterAdd(sc, PositionDirection, PositionData);
+	else
+		sc.GetPersistentInt64(PI64_PENDING_ADD_ORDER) = 0;
+
 	if (AddRequested)
 	{
 		if (!Input_Enabled.GetYesNo())
 			sc.AddMessageToLog("Risk Entry: study is not enabled.", 1);
 		else if (!InPosition)
 			sc.AddMessageToLog("Risk Entry: Add 1 needs an open position.", 1);
-		else
-			RiskEntry_SubmitAdd(sc, PositionDirection, PositionData);
+		else if (RiskEntry_SubmitAdd(sc, PositionDirection, PositionData))
+			RiskEntry_GrowBracketAfterAdd(sc, PositionDirection, PositionData);  // a fill that came back at once goes onto the bracket now
 	}
 
 	if (ReduceRequested)
